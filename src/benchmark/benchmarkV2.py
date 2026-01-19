@@ -796,7 +796,7 @@ def compute_metrics(gt_dir, pred_dir):
             "intersection": sorted(gt & pr),
         }
 ######Debug################################
-        if 1 or key == "signed_dh.anb":
+        if key == "pkinit.anb":
             print("\n>>>",key)
             for i in details[key]:
                 print(f"\n{i}: {details[key][i]}")
