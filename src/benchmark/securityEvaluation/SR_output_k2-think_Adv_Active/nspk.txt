@@ -1,0 +1,92 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol nspk:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B;
+    Number Na,Nb;
+    Data    tagNSPK1,tagNSPK2,tagNSPK3;
+    Mapping pk,sk
+
+Knowledge:
+    A: A, B, pk(A), sk(A), pk(B);
+    B: B, A, pk(B), sk(B), pk(A);
+
+Public:
+    A,B,pk(A), pk(B);
+
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [nspk1] A -> B (Na) : aenc{ tagNSPK1 . Na . A }pk(B);
+    [nspk2] B -> A (Nb) : aenc{ tagNSPK2 . Na . Nb }pk(A);
+    [nspk3] A -> B      : aenc{ tagNSPK3 . Nb }pk(B);
+
+Goals:
+    Na secret between A,B;
+    Nb secret between A,B;
+    A -> B : Na.Nb;
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol ensures that honest A and B exchange and confirm nonces Na and Nb. After step 1, B learns Na (encrypted with B's pk, decrypted using sk(B)). Step 2: B encrypts Na and Nb with A's pk; A decrypts (using sk(A)) to learn Nb. Step 3: A encrypts Nb with B's pk; B decrypts (using sk(B)) to confirm Nb matches its own. Both parties now have Na (from A) and Nb (from B), enabling them to derive a common transport data key using these shared nonces. Thus, they use the same key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+The protocol uses asymmetric encryption (aenc) with public keys (pk(B) and pk(A)) to protect messages containing Na and Nb. The adversary initially does not know the corresponding private keys (sk(B) and sk(A)), which are required to decrypt these messages. Since the adversary cannot break ideal cryptography (as per limitations), they cannot decrypt any intercepted messages during the run. Na and Nb are only present in encrypted form, and their secrecy is maintained under the condition that the attacker does not initially know the traffic keys (private keys). Thus, Transport-Secrecy holds.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol uses static public keys (pk(A), pk(B)) for encryption. After the session ends, if the adversary learns the static private keys sk(A) and sk(B), they can decrypt all intercepted messages. Message nspk1 (encrypted with pk(B)) contains Na, which can be decrypted using sk(B). Message nspk2 (encrypted with pk(A)) contains Nb, which can be decrypted using sk(A). Thus, the adversary can reconstruct Na and Nb, violating forward secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol does not provide mutual authentication because it lacks cryptographic authentication of A's identity to B. While A can authenticate B via the nonce Na (since only B could decrypt nspk1 to know Na and include it in nspk2), B cannot verify that the nspk1 message was actually sent by A. An adversary could forge a message claiming to be from A (using A's identity in the plaintext) and encrypted with B's public key, leading B to believe they are communicating with A without A's involvement. Thus, the first condition of mutual authentication (honest initiator A claiming to talk to B implies B participated) is not fully satisfied as B's participation does not guarantee that the initiator was indeed A.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+The protocol lacks authentication mechanisms (no signatures) for messages sent from A to B. All messages from A to B are encrypted with B's public key (pk(B)), but encryption alone does not authenticate the sender. An attacker who compromises B's private key (sk(B)) can decrypt intercepted messages to learn Na and Nb. Using this knowledge, the attacker can forge messages (e.g., nspk1 or nspk3) encrypted with pk(B) that appear structurally valid to B. Since B cannot verify the sender's identity (as there are no signatures), it will accept these forged messages as if they were sent by A, enabling impersonation.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol does not properly bind identities to the session key. During the protocol, message nspk2 from B to A only includes Na (nonce from A) and Nb (nonce from B) but no explicit identity of B. When A decrypts m2, it verifies Na matches the one it sent but has no way to confirm the sender is B (since the message doesn't include B's identity). Similarly, message nspk3 from A to B only includes Nb, allowing B to verify Nb but not explicitly confirm the sender is A. An adversary could intercept m1 (encrypted to B's pk), decrypt it using B's sk (if corrupted), extract Na and A's identity, then forge m2 with Na and a new Nb' encrypted to A's pk. If A accepts m2' (assuming Nb' is valid), A would derive a key using Na and Nb', while B, in a separate session, might derive the same key if it reuses Nb' (though nonces should be fresh). However, even without nonce reuse, the lack of explicit peer identities in m2 and m3 enables the adversary to create misbinding: A associates the key with B, but if the forged m2' is part of a different session where B thinks it's communicating with another party, B might bind the same key to a different identity. Thus, identity mis-binding is possible.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+Output not in expected format: 'To ensure resistance against replay attacks in the active adversary model, where an adversary can intercept, modify, delay, or re-inject messages, a protocol must prevent a recipient from accepting any message more than once. This requires a combination of cryptographic authentication, unique message identifiers, and state management on the recipient side. Here\'s a structured solution:\n\n### **Core Mechanisms for Replay Resistance**\n1. **Cryptographic Authentication (MAC/Signature):**  \n   Each message must be authenticated using a Message Authentication Code (MAC) or digital signature, computed over the message content and replay-related fields (e.g., sequence numbers or nonces). This ensures the message has not been tampered with by an adversary.  \n   - *Example:* Sender computes `MAC(K, seq || msg)` using a shared secret key `K`, appending the MAC to the message `(seq, msg, MAC)`.  \n\n2. **Unique Sequence Numbers or Nonces:**  \n   Include a unique, incrementally increasing sequence number (or cryptographically random nonce) in each message. Sequence numbers are preferred for efficiency and synchronization, while nonces are suitable for stateless protocols (though they require storing all prior nonces).  \n   - *Initialization:* During session setup, agree on a random initial sequence number (e.g., `seq_0`) to prevent predictability. Increment `seq` by 1 for each subsequent message.  \n\n3. **Stateful Tracking on the Recipient:**  \n   The recipient maintains state (e.g., `last_seq` for each session) to record the highest valid sequence number received. This state is critical to detect and reject duplicates.  \n\n### **Protocol Design Steps**\n- **Session Establishment:**  \n  Sender (Alice) and receiver (Bob) securely exchange a shared secret key `K` (e.g., via Diffie-Hellman) and agree on an initial sequence number `seq_0` (randomly generated to avoid predictability).  \n\n- **Message Transmission (Alice → Bob):**  \n  For each message `msg`:  \n  1. Alice generates the next sequence number `seq = last_seq + 1` (using the session’s current `last_seq`).  \n  2. She computes `MAC(K, seq || msg)` and appends it to the message, forming `(seq, msg, MAC)`.  \n  3. Alice sends the authenticated message.  \n\n- **Message Reception (Bob):**  \n  Upon receiving `(seq, msg, MAC)`:  \n  1. Bob retrieves the session’s stored `last_seq` and shared key `K`.  \n  2. He verifies the MAC by recomputing `MAC(K, seq || msg)` and comparing it to the received MAC. If invalid, reject the message.  \n  3. Bob checks if `seq > last_seq`. If not, reject as a replay.  \n  4. If valid, process the message and update `last_seq` to `seq` for the session.  \n\n### **Handling Active Adversarial Threats**\n- **Tampering:** The MAC prevents adversaries from modifying `seq` or `msg`; altering either invalidates the MAC.  \n- **Replay:** Bob’s state (`last_seq`) ensures only new sequence numbers are accepted. Even if an adversary delays or re-injects an old message, its `seq` will be ≤ `last_seq` and rejected.  \n- **State Loss:** If Bob restarts and loses `last_seq`, sessions are reinitialized (via new `seq_0` and key `K`), resetting state and avoiding replay of expired messages.  \n\n### **Edge Cases and Trade-offs**\n- **Message Reordering:** Out-of-order messages with valid `seq` are processed when received (since `seq > last_seq`), but delayed messages may be rejected if `seq` is already past. This does not violate "at most once" but may require buffering for ordered processing (optional).  \n- **Clock Skew:** Sequence numbers avoid reliance on synchronized clocks, making the protocol robust to network delays or clock discrepancies.  \n- **Scalability:** Tracking `last_seq` per session is memory-efficient, unlike nonce storage (which requires logging all prior nonces).  \n\n### **Verification of "At Most Once" Property**  \nBy design, each valid message increments `seq`, and Bob only processes `seq` values greater than `last_seq`. Adversarial attempts to replay, delay, or modify messages are detected via MAC verification or state checks. Thus, the protocol guarantees that messages are accepted at most once by Bob.  \n\n**Conclusion:** A protocol achieving replay resistance in the active adversary model combines cryptographic authentication (to ensure integrity), unique sequence numbers (to track message uniqueness), and stateful tracking (to reject duplicates). This trio defends against interception, modification, and re-injection attacks, ensuring the "at most once" acceptance requirement.  \n\n$\\boxed{\\text{Use cryptographic authentication (MAC/signature) over sequence numbers, paired with stateful tracking of the latest sequence number to reject duplicates.}}$'
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol may fail to include session-unique parameters (like nonces, ephemeral keys, or handshake transcripts) in the traffic key derivation process. If an honest initiator reuses the same nonce and ephemeral key for two distinct sessions, and the responder similarly reuses its nonce and ephemeral key, the shared secret and subsequent traffic keys would be identical. These sessions are distinct as they involve separate connection attempts with different contextual timings or data, but the protocol does not enforce unique inputs to the key derivation function, leading to key duplication.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning:
+The protocol's messages include sender identifiers (A in the first message's content) and are encrypted with the receiver's public key (pk(B) for the first message, pk(A) for the second, pk(B) for the third). The ciphertext structure (aenc{content}pk(K)) explicitly encodes the encryption key (K's public key), uniquely identifying the intended receiver. The content of each message further ties the sender to their identity (A in message 1, and Na from message 1 implies the response is from B in message 2). Thus, a transcript with the same messages would only correspond to sessions between A and B, ensuring the same peer identities, roles, state, and derived keys (if any). Hence, Channel Binding is satisfied.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The protocol does not satisfy Identity Hiding. The adversary can observe the sequence of encryption keys used (pk(B), pk(A), pk(B)) in the network traffic. Since these public keys are mapped to identities A and B (via the Mapping declaration), the adversary can infer that the session involves agents A and B based on the protocol's defined steps, even without decrypting the messages. Thus, the static identities can be inferred from the observed traffic.

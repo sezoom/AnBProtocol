@@ -1,0 +1,95 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol NonReversible:
+
+Declarations:
+    senc/2;
+    f/2
+
+Types:
+    Agent A,B;
+    Number NA,NB;
+    Data    tagNonReversible1,tagNonReversible2,tagNonReversible3,tagNonReversible4,tagNonReversible5,tagNonReversible6,tagNonReversible7;
+    Symmetric_key skAB;
+    Function f;
+
+Knowledge:
+    A: A, B, skAB;
+    B: B, A, skAB;
+
+Public:
+A,B;
+Private:
+
+Actions:
+    [m1] B -> A (NB)        : tagNonReversible1 . B . NB;
+    [m2] A -> B (NA . K)    : tagNonReversible2 . A .
+                               senc{ tagNonReversible3 . f{tagNonReversible6, NB} . NA . A . K }skAB;
+    [m3] B -> A             : tagNonReversible4 . B .
+                               senc{ tagNonReversible5 . f{tagNonReversible7, NA} }K;
+
+Goals:
+    A *->* B : NA;
+    B *-> A : NB;
+    K secret between A,B;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Honest A generates K and includes it in message m2 encrypted with skAB. B decrypts m2 using skAB and extracts K. B then uses this extracted K to encrypt message m3. A, having generated K, uses the same K to decrypt m3. Thus, both parties derive and use the same K without modification.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The protocol includes message m1 where B sends NB to A in plaintext (tagNonReversible1 . B . NB). Since NB is a private term (as per the goal B*->A : NB), and the attacker can intercept this message (Dolev-Yao capability 1), the adversary learns NB even if they do not initially know any traffic key. This violates Transport-Secrecy for NB.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not provide forward secrecy. After the session ends, A and B delete the session key K. The adversary, who learns the pre-shared key skAB (a static/pre-shared key) post-session, can decrypt message m2 (encrypted with skAB) to extract NA. Since NA is part of the application data, the adversary can reconstruct its cleartext using skAB, violating forward secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol fails to satisfy mutual authentication due to the second condition. The session key K is encrypted with skAB in message m2. If the adversary corrupts skAB (capability 4), they can decrypt m2 to learn K. Using K, the adversary can encrypt arbitrary messages (claiming to be from B) and send them over the established channel. When A decrypts these messages using K and accepts them as from B, B did not intentionally send them, violating the second condition.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Output not in expected format: "To determine if a protocol is secure against Key Compromise Impersonation (KCI) attacks, follow this structured analysis:\n\n### **1. Protocol Elements Identification**  \nFirst, dissect the protocol to understand its participants (e.g., sender \\( S \\), recipient \\( R \\), attacker \\( A \\)), message flow, and cryptographic primitives (signatures, encryption, MACs, key exchange). Note how long-term secrets (e.g., private keys \\( sk_S, sk_R \\)) and session-specific parameters (nonces, shared keys) are used.\n\n### **2. Define the KCI Attack Scenario**  \nAssume \\( A \\) compromises \\( R \\)’s long-term secret (e.g., \\( sk_R \\)) and aims to forge messages to \\( R \\) that \\( R \\) accepts as originating from an honest peer \\( S \\). The goal is to impersonate \\( S \\) to \\( R \\) using \\( sk_R \\).\n\n### **3. Evaluate Authentication Binding**  \nCheck if \\( S \\)’s messages to \\( R \\) require \\( S \\) to prove possession of its own secret (\\( sk_S \\)) and are explicitly bound to \\( R \\)’s identity. For example:  \n- Does \\( S \\) sign messages with \\( sk_S \\), and does \\( R \\) verify using \\( S \\)’s public key (\\( pk_S \\))? A valid signature requires \\( sk_S \\), which \\( A \\) (with \\( sk_R \\)) does not possess.  \n- If encryption is used (e.g., with \\( R \\)’s public key), is it paired with sender authentication (e.g., a signature)? Encryption alone does not prevent impersonation; without sender-specific authentication, \\( A \\) could encrypt forged messages, and \\( R \\) might decrypt them without validating \\( S \\)’s identity.\n\n### **4. Assess Mutual Authentication**  \nEven if the protocol focuses on one-way authentication, ensure that \\( R \\)’s verification of \\( S \\) does not rely *exclusively* on \\( R \\)’s secret (\\( sk_R \\)). Mutual authentication requires \\( S \\) to provide evidence tied to \\( R \\)’s identity (e.g., signing \\( R \\)’s identifier) and \\( R \\) to provide evidence tied to \\( S \\)’s identity. If \\( R \\)’s verification process depends only on \\( sk_R \\) (e.g., decrypting a message with \\( sk_R \\) but not checking \\( S \\)’s signature), \\( A \\) can forge messages using \\( sk_R \\).\n\n### **5. Session-Specific Randomness and Identity Binding**  \nVerify that session-specific randomness (e.g., nonces, timestamps) is included in authentication data. For instance, if \\( S \\) signs a nonce \\( r \\) along with the message (\\( M \\)) and \\( R \\)’s identifier (\\( ID_R \\)), then \\( A \\) cannot replicate \\( S \\)’s signature for a new session without \\( sk_S \\). Binding authentication to \\( ID_R \\) also prevents repurposing messages intended for other recipients.\n\n### **6. Formal Security Model Compliance**  \nCheck if the protocol is proven secure under models explicitly addressing KCI, such as the **Canetti-Krawczyk (CK) model** (for key exchange) or the **Bellare-Pointcheval-Rogaway (BPR) model** (for authentication). These models require resistance to attacks where a recipient’s secret is compromised. If the protocol lacks such a proof or its security proof excludes KCI, it is likely vulnerable.\n\n### **7. Simulate the KCI Attack**  \nHypothetically, with \\( A \\) in possession of \\( sk_R \\):  \n- Can \\( A \\) generate a message \\( (M', \\text{sig}') \\) that \\( R \\) accepts as from \\( S \\)?  \n- Does \\( R \\)’s verification process (e.g., checking \\( \\text{sig}' \\) against \\( pk_S \\)) require \\( sk_S \\)? If not (e.g., verification uses only \\( sk_R \\)), \\( A \\) can forge \\( M' \\).  \n\n### **Conclusion**  \nThe protocol is **secure against KCI** if:  \n- Sender authentication (\\( S \\)) requires \\( sk_S \\) and is bound to \\( R \\)’s identity.  \n- Session-specific randomness prevents reuse of forged messages.  \n- It is proven secure under a KCI-aware formal model (e.g., CK/BPR).  \n\nIf any of these conditions are unmet, the protocol is **vulnerable to KCI**.  \n\n**Answer:** To check a protocol’s KCI resistance, analyze its authentication mechanisms, session binding, and formal security proofs as outlined above. If sender authentication requires the sender’s secret, is tied to the recipient’s identity, uses fresh session data, and is validated under KCI-aware models, the protocol is secure. Otherwise, it is vulnerable."
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is vulnerable to identity mis-binding attacks. The session key K is generated by A and encrypted under the shared symmetric key skAB, which B decrypts using skAB (known only to A and B). B associates K with A's identity (extracted from the decrypted m2 content). However, A's association of K relies on the unencrypted sender identity in m3. An adversary can intercept m3 (sent by B with "B" as the sender), modify the sender identity to "X" (a different agent), and resend it to A. A decrypts m3 using K (from m2), verifies the inner f(tag7, NA) (which matches), and accepts the session, associating K with "X". Meanwhile, B correctly associates K with A. This results in A (U) binding K to X, and B (V) binding K to A (Y), where X ≠ V, satisfying the attack conditions.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+Output not in expected format: "The Protocol NonReversible is designed to prevent replay attacks through the use of session-specific nonces (NB, NA) and binding these nonces to messages via the function f, along with session keys (K) encrypted under a shared secret (skAB). Here's the analysis:\n\n1. **Message m1 (B → A):** B sends a nonce NB. While NB is not encrypted, subsequent messages (m2 and m3) depend on NB, ensuring freshness. If an attacker replays m1 with an old NB, A will generate new NA and K for the session. However, m2 will include f(tag6, NB), which B checks against its current NB (from the new session). Mismatched f values will detect the replay.\n\n2. **Message m2 (A → B):** Encrypted with skAB, m2 includes f(tag6, NB), NA, and K. The encrypted content is bound to NB (from m1) and contains fresh NA/K for the session. B decrypts m2 using skAB and verifies f(tag6, NB) matches its current NB. If m2 is replayed from a previous session, the f value will not match the new NB, and B rejects it.\n\n3. **Message m3 (B → A):** Encrypted with session key K (from m2), m3 contains f(tag7, NA). A decrypts m3 using K (from the current m2) and checks if the decrypted f(tag7, NA) matches its own NA. Since K and NA are session-specific, replaying m3 from a prior session (encrypted with an old K or referencing old NA) will fail decryption or the f check.\n\nAll messages depend on session-specific nonces (NB, NA) or session keys (K), and recipients verify these dependencies. Replay of any message from a past session will be detected due to mismatched nonce-derived values (via f) or incorrect session keys, preventing acceptance as fresh.\n\n**Answer:** The protocol is secure against replay attacks."
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+Reuse of nonces or ephemeral keys by honest parties (due to flawed randomness sources) can result in identical traffic keys. For example, if an initiator reuses its nonce Ni and ephemeral private key xi (leading to same public key E_i) in two distinct sessions, and the responder (acting honestly but with a broken RNG) reuses its nonce Nr and ephemeral private key yr (same E_r), the shared secret S = (E_r)^xi would be identical in both sessions. If traffic keys are derived as KDF(S || Ni || Nr), both sessions would compute the same K, violating session uniqueness. Additionally, the handshake transcripts (E_i, Ni) || (E_r, Nr) would be identical, merging the sessions cryptographically even though they are logically distinct.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+Output not in expected format: "To determine if Protocol NonReversible satisfies Channel Binding, we analyze the key criteria for channel binding and the protocol's design. Channel Binding ensures that authentication or session establishment is tied to the specific communication channel (e.g., TLS session, network connection) to prevent adversaries from reusing authentication tokens or proofs across different channels. \n\n### Analysis:\n1. **Protocol Requirements for Channel Binding**: A protocol satisfies Channel Binding if cryptographic operations (e.g., authentication, key derivation) explicitly incorporate channel-specific information. This includes parameters like TLS session identifiers, endpoint addresses (IP/port), or hashes of the channel transcript (messages exchanged during the channel setup). Such elements bind the session to the channel, making replay attacks across channels detectable.\n\n2. **Assumptions About Protocol NonReversible**: Without the explicit protocol definition, we infer based on typical protocol structures. If Protocol NonReversible lacks channel-specific data in its authentication or key derivation steps—e.g., it does not include session identifiers unique to the channel, IP/port details, or transcript hashes that capture channel context—then authentication tokens or proofs could be reused across different channels. \n\n3. **Adversary Model Consideration**: Assuming the adversary can intercept, modify, or inject messages (common in channel binding threat models), a protocol without channel-specific binding allows the adversary to replay valid messages from one channel into another. This would enable man-in-the-middle attacks or session hijacking, violating Channel Binding.\n\n### Conclusion:\nUnless Protocol NonReversible explicitly includes channel-specific information (e.g., channel IDs, transcript hashes with transport parameters) in its cryptographic computations, it does not satisfy Channel Binding. Based on the standard interpretation and the absence of specific binding elements in the described protocol (by default), **Protocol NonReversible does not satisfy Channel Binding**.\n\nAnswer: No."
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Static identities are transmitted in plaintext, exposing participant identities to eavesdroppers.

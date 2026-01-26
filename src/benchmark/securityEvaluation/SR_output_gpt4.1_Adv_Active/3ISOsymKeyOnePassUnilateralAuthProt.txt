@@ -1,0 +1,99 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol: ISO_onepass_symm # Verified & Certified
+
+# Note that this protocol has a trivial replay attack.  We thus
+# specify only weak authentication as goal (not considering replay).
+# The FP-module of OFMC currently does not handle injective
+# authentication
+
+Declarations:
+    senc/2;
+
+Types:
+       Agent   A, B;
+       Number  nA;
+       Data text1;
+       Symmetric_key kAB;
+
+Knowledge:
+    A : A, B, kAB, text1;
+    B : B, A, kAB;
+
+Public:
+    A,B;
+Private:
+    kAB, text1;
+Actions:
+    [msg1] A -> B (nA) : senc{nA . B . text1}kAB;
+
+Goals:
+    M secret between A,B;
+    B ->* A : NA . B . M;
+
+ChannelKeys:
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both the initiator (A) and responder (B) use the same pre-shared symmetric key \( k_{AB} \) to encrypt and decrypt the message. Since the message is not modified and both are honest, both sides derive the same transport data key (\( k_{AB} \)), ensuring correctness.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The only message in the protocol is msg1: A → B : senc{nA . B . text1}kAB, where kAB is the traffic key. However, since nA and text1 are always the same for every run (no freshness or binding to a session), an active adversary can record msg1 and replay it to B. Even though the attacker does not know kAB initially, if the attacker later corrupts kAB (as allowed in the model), they can decrypt previously recorded ciphertexts and learn text1, violating secrecy. Thus, Transport-Secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not have Forward Secrecy because the session key (kAB) is a long-term symmetric key shared between A and B and is reused for encrypting all session messages. If the adversary learns kAB after the session (as allowed in the model), they can decrypt previously recorded ciphertexts and recover the session data. Forward Secrecy requires that compromise of long-term keys after the session does not compromise past session confidentiality, which is not the case here.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol does not satisfy mutual authentication because B does not send any message to A during the handshake, so A cannot be sure that B actually participated in the session. An active adversary could replay an old message from A to B, and B would accept it without A knowing whether B actually received or processed the message. Thus, the condition that "if an honest initiator completes the handshake claiming to talk to peer X, then X must have participated in that handshake as the peer" does not hold.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises B's long-term symmetric key kAB, they can encrypt messages of the form senc{nA . B . text1}kAB for any nA and send them to B, making B accept them as if they came from A. Thus, the attacker can impersonate A to B after compromising B's key, violating KCI resistance.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The ISO_onepass_symm protocol is **not** resistant to identity mis-binding / unknown key-share (UKS) attacks.
+
+<justification>  
+The session key kAB is pre-shared and not derived from any session-specific values or peer identities. The only message is:  
+ A → B: senc{nA . B . text1}kAB  
+An active adversary can intercept this message and forward it to another party C, who also shares kAB with A. C will decrypt the message, see "B" in the plaintext, but may believe the key is shared with A (or vice versa), leading to a situation where two honest parties accept the same key but associate it with different peer identities. The protocol does not cryptographically bind the peer identity to the key usage, so UKS attacks are possible.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol is not secure against replay attacks because the message from A to B (senc{nA . B . text1}kAB) can be recorded by an attacker and replayed to B, who will accept it again as fresh, since there is no mechanism (such as session identifiers, timestamps, or stateful tracking of nonces) to prevent B from accepting the same message more than once.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol does not satisfy Session Uniqueness. The traffic key kAB is pre-established and reused for all sessions between A and B. If A initiates two sessions (with fresh nA values), both use the same kAB as the traffic key. Similarly, the handshake transcript (senc{nA . B . text1}kAB) can be identical if nA is reused or predictable, or even if nA is fresh, the traffic key remains the same. Thus, multiple logically distinct sessions (different nA) can share the same traffic key, violating session uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol does not satisfy channel binding because the same session transcript (the single encrypted message) can be replayed by an adversary, causing B to accept the same transcript multiple times as fresh sessions, possibly with different local state (e.g., different session identifiers or peer roles). Thus, two sessions with the same transcript may not share the same view of the session or derive the same keys, violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The static identity B is sent inside the encrypted message senc{nA . B . text1}kAB. If the adversary does not know kAB, they cannot decrypt and learn B from the ciphertext. However, the sender and recipient identities (A and B) are also sent in the clear as part of the message header (A -> B (nA)), and the adversary can see which agents are communicating. Thus, the protocol does not hide the static identities of the participants from a network observer.

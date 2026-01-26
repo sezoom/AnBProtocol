@@ -1,0 +1,93 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol: ISO_onepass_symm # Verified & Certified
+
+# Note that this protocol has a trivial replay attack.  We thus
+# specify only weak authentication as goal (not considering replay).
+# The FP-module of OFMC currently does not handle injective
+# authentication
+
+Declarations:
+    senc/2;
+
+Types:
+       Agent   A, B;
+       Number  nA;
+       Data text1;
+       Symmetric_key kAB;
+
+Knowledge:
+    A : A, B, kAB, text1;
+    B : B, A, kAB;
+
+Public:
+    A,B;
+Private:
+    kAB, text1;
+Actions:
+    [msg1] A -> B (nA) : senc{nA . B . text1}kAB;
+
+Goals:
+    M secret between A,B;
+    B ->* A : NA . B . M;
+
+ChannelKeys:
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both parties share the same pre-shared symmetric key `kAB`; the only handshake message is `senc{nA . B . text1}kAB`. If an honest A sends it and an honest B receives it without modification, B decrypts using `kAB` and obtains the same plaintext values A encrypted, so both sides are aligned on the same key/material for the session.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The only transport message is **msg1**: `A -> B (nA) : senc{nA . B . text1}kAB`, and the traffic key is the symmetric key **kAB**. Transport-Secrecy does not hold because the protocol offers no freshness/anti-replay or key-confirmation; an active Dolev–Yao attacker can replay `msg1` to B (while still not knowing `kAB`) and violate the intended secrecy condition for the private term `text1` under the stated active-adversary setting.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The only protection of the application data `text1` is the long-term symmetric key `kAB` in `senc{nA . B . text1}kAB`. Under the given FS definition, after the session ends the adversary learns `kAB`; since they can record `msg1` from the network, they can then decrypt it and recover `text1`. There is no ephemeral session key or DH-style contribution whose compromise would be avoided, so past session data is not protected against later compromise of `kAB`.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol is one-pass and provides no evidence to **A** that **B** participated (no return message/MAC/signature from B), so an honest initiator **A** can “complete” while talking to an active adversary who simply blocks the message; thus mutual authentication (initiator-side participation of X=B) fails.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises the long-term symmetric key `kAB` of recipient `B`, they can compute `senc{nA . B . text1}kAB` for any chosen `nA` and send it to `B` while claiming to be `A`. Since possession of `kAB` is exactly what authenticates the sender in this one-pass symmetric scheme, `B` has no way to distinguish the attacker from `A`, so KCI-resistance (against impersonating another honest peer to the compromised recipient) does not hold.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The single message `A -> B : senc{nA . B . text1}kAB` can be recorded by the adversary and replayed later; since B has no freshness check (no challenge/response, timestamp, or stored nonce/session-state to detect duplicates), B will decrypt and accept the replayed ciphertext as a valid new run, so a message may be accepted more than once.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol has no per-session traffic key derivation at all: the only “key” used is the long-term symmetric key kAB, reused across all runs. Thus two distinct initiator sessions by A (fresh nA1 and nA2) both use the same traffic key kAB, and likewise two distinct responder sessions by B use the same traffic key kAB. Also, because there is no mechanism preventing replay, an adversary can record one valid ciphertext C = senc{nA . B . text1}kAB and replay it to B to create multiple distinct responder sessions with the exact same handshake transcript (the same single message C), i.e., session duplication/merging is possible.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+A single ciphertext `senc{nA . B . text1}kAB` can be replayed by the adversary (who controls the network) to B in a different run/session. Then two sessions can end with the same final transcript at B, while B’s session view differs (freshness/peer-session association), so the transcript does not uniquely bind to one session state/identity context.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+A and B are public identities, and B’s identity is explicitly included inside the ciphertext `senc{ nA . B . text1 }kAB`. Even without knowing `kAB`, an eavesdropper can see the sender/receiver at the network layer (`A -> B`) and thus infer which static identities are participating; therefore identity hiding is not achieved.

@@ -1,0 +1,125 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 0
+Goals violated (no)    : 10
+Success rate           : 0.0% yes / 100.0% no
+========================================
+
+Protocol OTWAY_REES:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B,S;
+    Number n1,n2,i;
+    Symmetric_key K1,K2,KC;
+
+Knowledge:
+    A: K1, A, B, S;
+    B: K2, A,B,S;
+    S: K1,K2,A,B,S;
+
+Public:
+    A,B,S;
+Private:
+    K1,K2,KC;
+Actions:
+    [step1] A -> B (n1, i) :
+        i . A . B . senc{ n1 . i . A . B }K1;
+    [step2] B -> S (n2) :
+        i . A . B . senc{ n1 . i . A . B }K1 .
+        senc{ n2 . i . A . B }K2;
+    [step3] S -> B (KC) :
+        i . senc{ n1 . KC }K1 .
+        senc{ n2 . KC }K2;
+    [step4] B -> A :
+        i . senc{ n1 . KC }K1;
+
+Goals:
+  A -> B : KC.i.n1.n2;
+  B -> A :KC.i.n1.n2;
+  KC secret between A,B;
+
+ChannelKeys:
+    K(A,B): KC;
+    K(B,A): KC;
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+Step 4 only returns to A the value `i . senc{ n1 . KC }K1`, which depends solely on A’s pre-shared key `K1`. An active attacker or faulty S could send different keys under `K1` and `K2` in step 3 (e.g., `KC1` for A and `KC2` for B). A will derive `KC1` from `senc{ n1 . KC1 }K1`, while B derives `KC2` from `senc{ n2 . KC2 }K2`. Since there is no cross-check involving both `K1` and `K2` or nonces `n1,n2` that both parties validate, the protocol does not guarantee that A and B end with the same `KC`.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+KC is used as the traffic key on the A–B channel, but it is transmitted from S to B in step3 inside `senc{ n2 . KC }K2`. Since K2 is initially known only to B and S, this part is confidential on the wire. However, the same KC is also sent inside `senc{ n1 . KC }K1`, and K1 is known to A and S, not necessarily to B. Thus, B cannot derive KC from the K1-encrypted part unless it corrupts/learns K1 later. In the Dolev–Yao model with post-compromise key learning, once the adversary corrupts either K1 or K2 after the run, it can decrypt its recorded traffic from step3 and obtain KC, breaking the secrecy goal “KC secret between A,B” for that run.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not have Forward Secrecy, because the session key KC is sent encrypted only under long-term symmetric keys K1 and K2. If the adversary later learns K1 and/or K2 (as allowed in the model), they can decrypt the recorded messages from S (step3) or from B (step4), recover KC, and then decrypt all past application data protected under KC.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Condition (1) fails. The initiator A “completes the handshake” believing it is talking to B and that KC is a fresh shared key, but B need not have participated: an active adversary can replay or splice old messages and cause A to accept KC while B is not actually engaged in that run (standard Otway–Rees weakness).
+
+no  
+Condition (2) fails. Messages over the channel are only protected by KC, which is the same in both directions and not bound to the sender’s identity at the transport layer; after the run an attacker who later learns K1 or K2 can reconstruct or impersonate traffic “from B” to A by deriving KC and forging messages that A will accept as from B.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+The protocol is not KCI-secure. If the attacker compromises S’s long‑term keys K1 and K2, they can compute any fresh KC and generate message 3 and 4:
+
+- They construct `i . senc{ n1 . KC }K1 . senc{ n2 . KC }K2` to B as if from S.  
+- B accepts KC as a new session key with A.  
+- Then the attacker sends `i . senc{ n1 . KC }K1` to A as if from B.  
+
+Both A and B accept KC believing it is shared between them, but the attacker chose KC and knows it. This is exactly an impersonation to the compromised recipient (S) enabling the attacker to impersonate honest peers to each other.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is vulnerable to identity mis-binding/unknown key-share. The session key KC is only bound to the identifiers (A,B,i) inside messages encrypted under long-term keys K1 and K2, but there is no cryptographic binding between “who A/B think they talk to” and the actual peer’s long‑term key used in the run. An active attacker can relay and/or replay step 1 and step 2 messages between different agents A,V and B,U (who share the same server S), causing S to generate the same KC for different (A,B) identity tuples and have U and V both accept KC, each associating it with a different logical peer (e.g., U believes the peer is B, while V believes the peer is some X≠U that the attacker has arranged in the i,A,B fields). Thus two honest parties can end up sharing the same KC while disagreeing about the peer’s identity.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+An attacker can replay an old step3 message from S:
+  i . senc{ n1 . KC }K1 . senc{ n2 . KC }K2
+or step4 from B:
+  i . senc{ n1 . KC }K1
+into a later run with the same agents A,B and the same session id i, causing A or B to accept the same key KC again as a fresh session key. The protocol has no mechanism (e.g., a unique session identifier bound to fresh nonces per run or explicit replay protection) that prevents acceptance of a previously recorded, valid ciphertext, so messages can be accepted more than once.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol does not satisfy Session Uniqueness.
+
+<justification>  
+KC is chosen solely by S and is not derived from (n1, n2, i). S can legitimately reuse the same freshly chosen KC value in two different runs with different nonces or different i’s. Then:
+
+- Two distinct initiator sessions by A:  
+  1) A starts session with (n1, i), B relays with its own n2, S responds with KC₁.  
+  2) Later, A starts another session with (n1′ ≠ n1 or i′ ≠ i), B uses possibly different n2′, but S (by bad randomness or policy) again chooses KC₁.  
+
+  Both initiator sessions at A complete with the same traffic key KC₁ but have different nonces / identifiers, so they are logically distinct sessions sharing the same traffic key.
+
+- Similarly on B’s side as responder, two different tuples (n1, n2, i) and (n1′, n2′, i′) may both lead to S sending the same KC, so B completes two distinct responder sessions with the same traffic key.
+
+Likewise, because i is an explicit session identifier chosen outside the key derivation, if an adversary replays messages with the same i and S reuses KC for that i, two runs may end with identical handshake transcripts while representing distinct logical sessions (e.g., caused by replay or implementation restarting a run). Hence the protocol is vulnerable to session merging/duplication and fails Session Uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol lacks explicit binding of identities and nonces into the final session key confirmation. An active adversary can cause two honest parties to end with the same final transcript while having different beliefs about their peer or the nonces (e.g., by replaying/mixing runs or misbinding identities), so equal transcripts do not guarantee equal views of the session state.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Identities A and B are transmitted in the clear in steps 1 and 2 (e.g., “i . A . B . …”), so an eavesdropping active adversary can directly learn which long-term identities participate in the session.

@@ -1,0 +1,131 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol ISO_threepass_mutual_CCF:
+
+Declarations:
+    mac/2
+Types:
+    Agent A,B;
+    Number NA,NB;
+    Data    Text2,Text4,tagISOTMC1;
+    Symmetric_key skAB;
+    Function mac;
+
+Knowledge:
+    A: A, B, skAB;
+    B: B, A, skAB;
+
+Public:
+    A,B;
+Private:
+    skAB;
+Actions:
+    [m1] B -> A (NB) : tagISOTMC1 . NB;
+    [m2] A -> B (NA) : mac{skAB, NA, NB, B, Text2}skAB . NA . NB . B . Text2;
+    [m3] B -> A      : mac{skAB, NB, NA, Text4}skAB . NB . NA . Text4;
+
+Goals:
+    B ->* A : Text2;
+    A ->* B : Text4;
+
+ChannelKeys:
+
+end
+
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+The protocol does not establish a session key or a transport data key. The `ChannelKeys` section is empty, indicating that no new key is derived from the handshake. The pre-shared key `skAB` is used only for authentication with MACs, not for encrypting subsequent transport data.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The data `Text2` in message m2 and `Text4` in message m3 are sent unencrypted, allowing an attacker to intercept and read them.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The application data, Text2 and Text4, are transmitted in cleartext. An adversary can simply record the network traffic and read the data directly. The protocol provides no confidentiality for the application data, thus it cannot provide Forward Secrecy.
+
+---4: Mutual Authentication ---
+Result: yes
+Reasoning: (not provided)
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+The attacker compromises a recipient, say A, and learns the long-term symmetric key `skAB`. The attacker's goal is to impersonate the honest party B to the compromised party A.
+1. The attacker, impersonating B, initiates the protocol by sending a nonce `NB` to A.
+2. A responds with `mac{skAB, NA, NB, B, Text2}` and the plaintext components.
+3. The attacker intercepts this message and learns the nonce `NA`. Since the attacker already knows `skAB` (from compromising A) and `NB` (which it generated), it can compute a valid MAC for the final message, `mac{skAB, NB, NA, Text4}`, for any data `Text4` of its choice.
+4. A receives this message and successfully verifies the MAC, thus accepting the message as if it were sent by the honest party B.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to an identity mis-binding attack, specifically the Lowe parallel session attack. The MAC in the third message, `mac{skAB, NB, NA, Text4}skAB`, does not include the identity of either the sender or the intended recipient. This allows an adversary to mount an attack where two honest parties, A and B, engage in two separate sessions that the adversary splices together. Party A believes it has initiated a session with B as the responder, while party B believes it is the responder in a session initiated by A. However, neither party is aware of the other's true session context, leading to a mis-binding of session identities.
+
+**Attack Scenario**
+
+This attack assumes that roles are not fixed, meaning any party can act as an initiator or a responder.
+
+*   **Parties:** Honest `A`, Honest `B`, Adversary `I`.
+*   **Pre-knowledge:** `A` and `B` share the symmetric key `skAB`.
+
+**Message Trace:**
+
+1.  `A -> I(B) : tagISOTMC1 . NA`
+    *   `A` initiates a session with `B`, sending its nonce `NA`. The adversary `I` intercepts this message.
+
+2.  `I(A) -> B : tagISOTMC1 . NA`
+    *   `I` impersonates `A` and initiates a new session with `B`, replaying `A`'s nonce `NA`.
+    *   `B` now believes `A` has started a session and proceeds as the responder.
+
+3.  `B -> I(A) : mac{skAB, NB, NA, A, Text2} . NB . NA . A . Text2`
+    *   `B`, acting as the responder, generates its nonce `NB`. It computes the MAC for message 2. The protocol specifies the initiator's identity (`A`) is included in this MAC. `B` sends this message, which `I` intercepts.
+
+4.  `I(B) -> A : mac{skAB, NB, NA, A, Text2} . NB . NA . A . Text2`
+    *   `I` replays `B`'s message to `A`.
+    *   `A`, in its original session, is the initiator and is expecting a response from `B`. The message format is correct (it contains `A`'s identity as the initiator), and the MAC is valid under the shared key `skAB`. `A` accepts the message.
+
+5.  `A -> I(B) : mac{skAB, NA, NB, Text4} . NA . NB . Text4`
+    *   `A`, as the initiator, now computes and sends the final message of its session. `I` intercepts it.
+
+6.  `I(A) -> B : mac{skAB, NA, NB, Text4} . NA . NB . Text4`
+    *   `I` replays `A`'s message to `B`.
+    *   `B`, as the responder, is waiting for the final message from the initiator `A`. The MAC is computed over the correct nonces (`NA`, `NB`) and is valid under `skAB`. `B` accepts the message.
+
+**Why both parties accept with different views:**
+
+*   **A's view:** `A` completes a session where it was the **initiator** and believes `B` was the **responder**. `A` accepts message 2 because it correctly contains `A`'s identity as the initiator and has a valid MAC.
+*   **B's view:** `B` completes a session where it was the **responder** and believes `A` was the **initiator**. `B` accepts message 3 because it has a valid MAC over the expected nonces. Crucially, because message 3 lacks any identities, `B` cannot detect that this message was generated by `A` in a different session context (where `A` was the initiator).
+
+Both parties end the protocol believing they have a secure session with each other, but they have inconsistent views of the session context. `A` believes `B` is a participant in the session `A` started, but `B` is actually in a different session started by the adversary. This constitutes an identity mis-binding/UKS attack.
+
+---7: Resistance against Replay Attack ---
+Result: yes
+Reasoning: (not provided)
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol does not derive session-specific keys. All sessions between A and B use the same long-term pre-shared key skAB. Consequently, any two distinct honest sessions (e.g., two initiator sessions started by A, or two responder sessions started by B) will use the same traffic key, directly violating the uniqueness requirement.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+<justification>The protocol fails to bind the session transcript to the initiator's identity. The MAC in the second message, `mac{skAB, NA, NB, B, Text2}`, does not include the initiator's identity, A. An adversary can intercept this message from a session between A and B and replay it to B, making B believe it is in a session with a different principal C (assuming C also shares a key with B). This results in two sessions (one at A, one at B) having the same transcript but a different view of the peer identity (A thinks its peer is B, while B thinks its peer is C), thus violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The identity of agent B is sent in the clear in message 2.

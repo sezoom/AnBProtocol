@@ -1,0 +1,130 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol ISO_twopass_mutual_symm:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number NA,NB;
+    Data    Text1,Text2,Text3,tag,tagITMS1,tagITMS2;
+    Symmetric_key skAB;
+
+Knowledge:
+    A : A, B, skAB;
+    B : A, B, skAB;
+
+
+Public:
+    A,B;
+Private:
+    skAB;
+
+Actions:
+    [m1] A -> B (NA) : senc{ tagITMS1 . NA . B . Text1 . tag }skAB;
+    [m2] B -> A (NB) : senc{ tagITMS2 . NB . A . Text3 }skAB;
+
+Goals:
+    B ->* A : Text3;
+    A ->* B : Text1;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The same pre-shared symmetric key skAB is used on both sides to encrypt and decrypt both messages. If both honest parties complete the handshake without message modification, successful decryption of m1 and m2 under skAB is required, so both derive and use the same transport data (here, the shared Text1 and Text3) under the same key skAB.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+Transport-Secrecy holds.
+
+Messages: Text1 is transported in m1, Text3 in m2.  
+Traffic key: skAB (the only symmetric key, declared private and pre‑shared by A and B).
+
+Reasoning:
+- All occurrences of Text1 and Text3 are inside `senc{ ... }skAB`.  
+- The adversary does not initially know skAB and cannot derive it from public data.  
+- Under the Dolev–Yao model with ideal cryptography, without skAB the adversary cannot decrypt the ciphertexts or learn Text1 or Text3.  
+- There is no reuse of plaintext data outside encryption and no key exposure specified during the run.
+
+Therefore, the attacker cannot obtain the transport messages Text1 or Text3 in any run where both endpoints are honest and the attacker does not initially know skAB.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not have Forward Secrecy because all session messages are encrypted only under the long-term symmetric key skAB, which is reused across sessions. Under the given model, after the session ends the adversary eventually learns skAB; with that key and previously recorded ciphertexts of m1 and m2, the adversary can decrypt and recover NA, NB, Text1, and Text3. Therefore, past application data is not protected once long-term keys are compromised.
+
+---4: Mutual Authentication ---
+Result: yes
+Reasoning:
+Output not in expected format: '1. yes  \n2. no  \n\n<justification>  \n(2) fails: the protocol provides confidentiality and mutual entity authentication tied to the long‑term key skAB, but messages Text1 and Text3 are fixed data in the encrypted handshake, not fresh per‑message data on the “established channel.” An active adversary who later corrupts skAB (allowed by the model) can decrypt past traffic, learn Text1/Text3, and then re‑encrypt and inject them as new application messages “on the channel.” The receiver A or B will accept these as valid, even though the sender did not intentionally send *those* messages at that later time, violating condition (2).'
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+The protocol is not KCI-secure: if the adversary compromises the long‑term symmetric key skAB of recipient B, it can construct valid ciphertexts under skAB and impersonate any honest peer A to B. B will accept Text1 and NB as if they came from A, since B has no way to distinguish attacker-generated messages from genuine ones once skAB is known to the attacker.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+Session keys are fixed to the pre-shared symmetric key `skAB`, which is not bound to any particular run-specific identities or nonces in a way that distinguishes peers per session. Messages are just `senc{ tagITMS1 . NA . B . Text1 . tag }skAB` and `senc{ tagITMS2 . NB . A . Text3 }skAB` under the same `skAB`, with A and B already knowing each other’s identities and key beforehand. Since no new traffic/session key is derived from nonces, roles, or identities, and because the same long-term key `skAB` is reused for all runs, an active adversary can cause two honest parties in different runs (e.g., A talking in one run and A again in another run, or A and C sharing a reused key) to end up sharing traffic under the same `skAB` while each associates it with a different intended peer identity. The protocol does not cryptographically bind a fresh session key to the peer identity; it only reuses a static key, so it is not resistant to identity mis-binding/UKS attacks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol is vulnerable to replay because neither message includes a session identifier or any mechanism for detecting reuse of old nonces. An attacker can record a valid encrypted message (e.g., a past m1 from A to B with some NA) and later replay it to B; since NA is freshly chosen only by A and not checked by B against a stored set of used nonces or session state, B has no way (in the given model) to distinguish this replayed message from a fresh run and may accept it again as valid.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+Traffic keys are fixed and independent of the run, so distinct sessions can trivially share the same traffic key and transcript.
+
+<justification>  
+1. Session parameters:  
+   - The only varying values per run are the nonces `NA` and `NB`, and data fields `Text1` and `Text3`.  
+   - The symmetric key `skAB` is a static long‑term key shared between A and B.  
+   - There are no fresh ephemeral traffic keys, no explicit session IDs, and no key‑derivation from session‑specific values.
+
+2. Traffic keys:  
+   - All encryption uses the long‑term key `skAB` directly:  
+     - m1: `senc{ tagITMS1 . NA . B . Text1 . tag }skAB`  
+     - m2: `senc{ tagITMS2 . NB . A . Text3 }skAB`  
+   - Hence, for every run of the protocol between A and B, the “traffic key” is just `skAB`. It is identical across all sessions and does not depend on `NA`, `NB`, or any other session parameter.
+
+3. Session duplication/merging scenario:  
+   - Consider A as initiator running two logically different sessions with B:
+     - Session S1: A chooses fresh `NA1`, `Text1_1` and sends m1_1.  
+     - Session S2: A chooses fresh `NA2`, `Text1_2` and sends m1_2.  
+   - Both use the same `skAB` and the same message formats, only differing in `NA` and `Text1`.  
+   - From A’s or B’s perspective, these are clearly two distinct local sessions (different local state, different nonces, different `Text1`), but the traffic key in both sessions is `skAB`. Thus one honest initiator has multiple distinct initiator sessions ending with the same traffic key, violating the “at most one session per traffic key” requirement.
+
+4. Handshake transcripts:  
+   - The “handshake transcript” here is the pair of messages (m1, m2).  
+   - Because `NA`, `NB`, `Text1`, and `Text3` are arbitrary data under A’s and B’s control, the same party can intentionally or accidentally reuse all of them:  
+     - Session T1: A sends m1 with `(NA = n, Text1 = t1)` and B replies with m2 using `(NB = m, Text3 = t3)`.  
+     - Session T2: A later starts a new session but (due to bad randomness or design) reuses the exact same `NA = n`, `Text1 = t1`, and B similarly reuses `NB = m`, `Text3 = t3`.  
+   - Then the ciphertexts are bit‑for‑bit identical (same plaintext, same key `skAB`, and in the symbolic model no randomness in encryption), so T1 and T2 have the same handshake transcript but are distinct local sessions. This violates the uniqueness of handshake transcripts.
+
+Because the protocol never derives a fresh per‑session traffic key and allows replay/duplication of all session parameters inside a static key, it does not satisfy Session Uniqueness and is vulnerable to session merging/duplication.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol does not bind the session keys / state to a unique final transcript: both messages are just symmetric encryptions under the same long-term key skAB, and there is no inclusion of nonces or peer identities in a way that prevents reflection or replay across different sessions with identical ciphertext structures. Thus two different executions can yield the same transcript while corresponding to different underlying sessions/views, violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Both messages include the peers’ static identities (A and B) inside the ciphertexts (`... NA . B ...` and `... NB . A ...`) encrypted under the long-term symmetric key `skAB`. An eavesdropping adversary who does not know `skAB` during the session cannot tell which identities are inside these ciphertexts. However, under the given model the adversary may later corrupt long-term keys and then decrypt previously recorded traffic; doing so immediately reveals A and B’s identities for that session. Thus, the protocol does not hide identities against an adversary who can obtain long-term keys after the fact.

@@ -1,0 +1,96 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol two:
+
+Declarations:
+    xor/2;
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number N;
+    Data M;
+    Symmetric_key Ks;
+    Function xor;
+
+Knowledge:
+    A : A, B, Ks;
+    B : A, B, Ks;
+
+
+Public:
+    A, B;
+Private:
+    ks;
+
+Actions:
+    [m1] A -> B (N) : N;
+    [m2] B -> A     : xor(N, Ks);
+    [m3] A -> B (M) : senc{xor(M, N)}Ks;
+
+Goals:
+    M secret between A,B;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both the initiator (A) and responder (B) derive the same transport data key (xor(M, N)) using the shared pre-shared key Ks and the nonce N. Since N is sent in the clear and Ks is pre-shared and secret, both parties compute xor(N, Ks) identically in [m2], and then use Ks to encrypt xor(M, N) in [m3]. Thus, correctness holds: both sides use the same key for transport data.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic key is Ks. In message [m3], A sends senc{xor(M, N)}Ks to B. However, the value N is sent in the clear in [m1], and xor(N, Ks) is sent in [m2]. An active adversary can intercept both N and xor(N, Ks), and since xor is invertible, they can compute Ks = xor(xor(N, Ks), N). Thus, the attacker learns Ks before [m3] is sent and can decrypt the ciphertext to recover M. Therefore, transport secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+If the adversary learns the long-term symmetric key Ks after the session, they can recover N from message 2 (xor(N, Ks)), then use N and Ks to recover M from message 3 (senc{xor(M, N)}Ks). Thus, the protocol does not provide Forward Secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol does not satisfy mutual authentication. There is no mechanism for either party to verify the identity of the other: all messages are based on symmetric key operations and nonces, but there is no explicit authentication step or binding of identities to the messages. An active adversary who knows the public identities and can replay or inject messages could impersonate either party, since the protocol does not ensure that the peer is who they claim to be.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises B's long-term symmetric key Ks, they can impersonate A to B. Specifically, the attacker can intercept [m1], choose any N, compute xor(N, Ks) for [m2], and then send any M in [m3] as senc{xor(M, N)}Ks. B will accept the message as if it came from A, violating KCI resistance.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is not resistant to identity mis-binding / UKS attacks. The session key is xor(N, Ks), which depends only on the nonce N (chosen by A) and the long-term symmetric key Ks (shared by A and B). The protocol messages do not bind the peer's identity to the session key computation or to the messages themselves. An active adversary can replay or relay messages between different honest parties, causing both to compute the same session key but associate it with different peer identities. For example, the adversary can relay A's [m1] to B', and B's [m2] to A, so A thinks it is talking to B, and B' thinks it is talking to A, but both derive the same session key xor(N, Ks). Thus, the protocol is vulnerable to UKS/identity mis-binding attacks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol is not secure against replay attacks. The nonce N sent in [m1] is not authenticated or bound to a session, and there is no mechanism to prevent an attacker from replaying old values of N and corresponding messages. For example, an attacker can record a previous run's [m1], [m2], and [m3] messages and replay them to B, who will accept the replayed [m3] as valid, since there is no freshness check or replay protection.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol is not secure with respect to Session Uniqueness.
+
+<justification>  
+The session parameter N (nonce) is chosen by A and sent in the clear. The traffic key for encrypting M is computed as Ks (shared symmetric key), and the encryption uses xor(M, N) under Ks. If A initiates two sessions with the same N (either by accident or adversarial replay), both sessions will have the same handshake transcript and the same traffic key (Ks), leading to identical session keys and transcripts for logically distinct sessions. Thus, the protocol allows session merging/duplication if nonces are reused or replayed, violating Session Uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol does not satisfy Channel Binding because two sessions with the same transcript (same N, same messages) could correspond to different peers or roles, since there is no explicit binding of the session transcript to the identities or roles of the participants. The transcript does not uniquely determine the session state or peer identities, so different sessions could end up with the same keys and transcripts without being the same session.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The static identity of A is revealed in message [m1] as the sender, and the static identity of B is revealed as the recipient. These identities are not hidden or encrypted; they are explicit in the protocol flow. Thus, an adversary observing the session can directly infer which static long-term identities are participating.

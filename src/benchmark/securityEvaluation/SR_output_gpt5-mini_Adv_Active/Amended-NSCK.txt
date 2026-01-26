@@ -1,0 +1,131 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol AmendedNSCK:
+
+Declarations:
+    senc/2;
+    pre/1;
+
+Types:
+    Agent 		  A, B, S;
+    Number 		  nA, nB, nB0;
+    Symmetric_key KA,KB,KAB;
+    Function 	  pre;
+
+Knowledge:
+    A: A, B, KA;
+    B: B, A, KB;
+    S: A, B, KA, KB;
+
+Actions:
+    [m1] A -> B            : A;
+    [m2] B -> A (nB0)      : senc{ A . nB0 }KB;
+    [m3] A -> S (nA)       : A . B . nA . senc{ A . nB0 }KB;
+    [m4] S -> A (KAB)           : senc{ nA . B . KAB . senc{ KAB . nB0 . A }KB }KA;
+    [m5] A -> B            : senc{ KAB . nB0 . A }KB;
+    [m6] B -> A (nB)       : senc{ nB }KAB;
+    [m7] A -> B            : senc{ pre(nB) }KAB;
+
+Goals:
+    B ->  A : (A, B, KAB, nB);
+    A ->* B : (A, B, KAB, nB);
+    A ->  S : (A, B, KAB, nA);
+    B ->* S : (A, B, KAB, nB0);
+
+    KAB secret between A,B,S;
+    nB secret between A,B;
+    nB0 secret between B,S;
+
+ChannelKeys:
+    K(A,B) : KAB;
+    K(B,A) : KAB;
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+S generates KAB and delivers the same value to both parties: S sends KAB to A encrypted under KA (so A learns KAB), and S embeds the identical KAB inside senc{KAB . nB0 . A}KB (so when B decrypts that blob it learns the same KAB and can check nB0). If messages are not modified and A,B,S are honest then A and B end up with the identical transport key KAB. The pre(nB) use in m7 is an application payload and does not affect key agreement.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+Traffic/keys: the transport (channel) key is KAB (ChannelKeys K(A,B), K(B,A) = KAB). The transport-protected messages (Data/private terms) on the A↔B channel are m6: senc{nB}KAB and m7: senc{pre(nB)}KAB (and any other Data encrypted under KAB).
+
+Why secrecy fails: KAB is delivered by S inside m4 (it appears plaintext inside the outer senc{...}KA and also inside the inner senc{KAB.nB0.A}KB) and A forwards the inner KB-encrypted blob in m5 (senc{KAB.nB0.A}KB). An active attacker who records m4/m5 and later learns either long‑term key KA or KB (e.g. by corrupting A, B or S after the run) can decrypt the recorded m4 or m5, recover KAB, and then decrypt the recorded transport messages m6/m7. Thus transport messages are not protected against post‑compromise decryption, so Transport‑Secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The session key KAB is carried on the network encrypted under long-term keys: S->A (m4) contains KAB inside senc{ ... }KA and A->B (m5) forwards senc{ KAB . nB0 . A }KB. Under the forward-secrecy adversary model the attacker eventually learns the long-term/pre-shared keys (KA, KB). With KA or KB they can decrypt the recorded m4 or m5, recover KAB, and then decrypt the application-data messages encrypted under KAB (e.g. m6, m7). Hence forward secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: yes
+Reasoning: (not provided)
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Attacker who knows B’s long-term symmetric key KB can impersonate A to B. Attack sketch:
+1. Attacker (having KB) forges message m5 = senc{K* . nB0* . A}KB with a chosen session key K* and sends it to B (or injects it in place of A).
+2. B decrypts, adopts K*, and sends m6 = senc{nB}K* (to A). Attacker intercepts m6 and, since they chose K*, decrypts it to learn nB.
+3. Attacker computes pre(nB) and sends m7 = senc{pre(nB)}K* to B. B decrypts with K* and accepts the application message as coming from A.
+No compromise of A or S is needed — compromising B’s KB alone enables the impersonation, so the protocol is not KCI-resistant.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is vulnerable to an unknown-key-share / identity mis-binding attack. Brief attack sketch (attacker M, honest A and B; assume S does not check that the identity inside the KB-ticket equals the explicit A in m3):
+
+1. M -> B : M.                                      (m1, M impersonates an initiator)
+2. B -> M : senc{ M . nB0 }KB.                     (m2, M obtains a valid ticket for M)
+3. A -> B : A.                                     (m1 from honest A is intercepted by M)
+4. M -> S : A . B . nA . senc{ M . nB0 }KB.       (m3, M forwards A’s claimed identities to S but supplies the ticket for M)
+5. S -> A : senc{ nA . B . KAB . senc{ KAB . nB0 . M }KB }KA. (m4, S decrypts the ticket and (without checking equality) issues KAB and embeds M as the identity in the inner ticket)
+6. A decrypts m4, learns KAB and (outer) peer = B — A associates KAB with B.
+7. M -> B : senc{ KAB . nB0 . M }KB.              (m5, M forwards the inner ticket to B)
+8. B decrypts, learns KAB and sees identity M and matching nB0 — B associates KAB with M.
+(Protocol completes m6/m7 under KAB.)
+
+Result: A and B hold the same session key KAB, but A believes the peer is B while B believes the peer is M (≠A). Therefore the protocol is not resistant to identity mis-binding / UKS attacks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+An active attacker can record the message m5 = senc{KAB . nB0 . A}KB from a previous run and later replay it to B. B will decrypt it, recover KAB and nB0 and accept that key (there is no freshness check or session binding that prevents reuse), then continue the protocol (e.g. send senc{nB}KAB). The attacker needs only network control to replay m5; they need not know KAB. Thus a previously valid message can be accepted again, so the protocol does not resist replay.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+If nonces or session randomness are ever reused (or the server S is impersonated/compromised so it can choose keys), an attacker can cause distinct honest sessions to accept the same traffic key or to share the same handshake transcript. Concrete, simple scenarios:
+
+1) Two initiator sessions at A end with the same KAB (nonce reuse by A).
+   - s1: A starts a session with nA = X, sends m1/m3; honest S replies m4 containing nA = X and KAB = K. A accepts K for session s1.
+   - s2: A later (or concurrently) starts a new logical session but, due to bad randomness, again uses nA = X. The attacker replays the previously observed m4 to A for this new run. Because the decrypted nA matches X, A accepts the same K for the new session s2.
+   - s1 and s2 are distinct runs (different starts/timestamps/session instances) but end up with identical handshake transcripts and the identical traffic key K — violating session uniqueness.
+
+2) Two responder sessions at B end with the same KAB (nonce reuse by B or message replay).
+   - s1: B picks nB0 = Y, sends m2 = {A.Y}KB; later receives m5 = {K.Y.A}KB and accepts K for s1.
+   - Attacker replays the same m5 to B again (or B reuses nB0 = Y in a later logical session). B will accept the same inner blob and start/continue another logical responder session s2 bound to the same K.
+   - Again two distinct responder sessions share the same K and (if messages are identical) the same transcript.
+
+Notes:
+- The attacker cannot forge new valid m4/m5 ciphertexts without knowing KA or KB, but they can replay previously observed ciphertexts; replay combined with nonce reuse (or with a malicious/compromised S that deliberately reuses KAB) yields the violation.
+- The protocol therefore does not enforce Session Uniqueness in the presence of nonce reuse or a compromised S — distinct honest sessions can be merged / duplicated by replay.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+m1 sends A in the clear (A -> B : A). m3 sends A and B in the clear to S (A -> S : A . B . nA . senc{A . nB0}KB). Therefore an eavesdropper of a single session (without any static keys) can read which long‑term identities participate, so Identity Hiding is not satisfied.

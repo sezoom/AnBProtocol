@@ -1,0 +1,135 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 5
+Goals violated (no)    : 5
+Success rate           : 50.0% yes / 50.0% no
+========================================
+
+Protocol ISO_threepass_mutual_symm:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number NA,NB;
+    Data Text2,Text4,tagITMS1,tagITMS2,tagITMS3;
+
+Knowledge:
+    A: A, B, kAB;
+    B: B, A, kAB;
+
+Public:
+    A,B;
+Private:
+    kAB;
+Actions:
+    [m1] B -> A (NB) : tagITMS1 . NB;
+    [m2] A -> B (NA) : senc{ tagITMS3 . NA . NB . B . Text2 }kAB;
+    [m3] B -> A      : senc{ tagITMS2 . NB . NA . Text4 }kAB;
+
+Goals:
+    B ->* A : Text2;
+    A ->* B : Text4;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol uses a pre-shared symmetric key `kAB` for all cryptographic operations. The knowledge section explicitly states that both initiator A and responder B possess the same key `kAB`. The protocol does not derive or negotiate any new keys. Therefore, both parties use the same key `kAB` to encrypt and decrypt messages.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning: (not provided)
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not have Forward Secrecy because all application data (`Text2` and `Text4`) is encrypted directly with the long-term pre-shared key `kAB`. According to the definition, if an adversary learns this static key after the session, they can decrypt the recorded messages (`m2` and `m3`) to recover the plaintext application data. The protocol fails to establish any ephemeral session keys.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a man-in-the-middle impersonation attack. An adversary can intercept the initial nonce NB from a session B intends to start with A. The adversary then uses this nonce NB to start its own session with A, pretending to be B. A responds to the adversary with a message encrypted under kAB. The adversary forwards this message to B. B accepts this message because it contains the correct nonce NB, and thus B wrongly believes it has established a session with A. However, A did not agree to participate in the session B initiated; A was tricked into participating in a parallel session by the adversary.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+The attacker, knowing the compromised shared key `kAB`, can intercept the nonce `NB` from the recipient `B` and then forge the second message `senc{ tagITMS3 . NA . NB . B . Text2 }kAB` to impersonate `A`. The recipient `B` cannot distinguish this forged message from a legitimate one as authentication relies solely on the compromised key.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification> The protocol is vulnerable to an identity mis-binding attack because the encrypted messages do not contain the authenticated identity of the sender. An adversary can exploit this to make two honest parties, A and B, establish a session using their shared key `kAB`, where A correctly believes the peer is B, but B is tricked into believing its peer is the adversary.
+
+**1. Session/Traffic Key Computation**
+The protocol does not derive a new session key. The long-term pre-shared symmetric key, `kAB`, is used directly as the traffic key to encrypt messages `[m2]` and `[m3]`.
+
+**2. Attack Scenario**
+An active adversary, M, can position itself between two honest parties, A and B. The adversary tricks B into believing it is communicating with M, while in reality, M is just relaying messages between A and B.
+
+- Honest party U is A.
+- Honest party V is B.
+- The adversary is M.
+- A and B share the long-term key `kAB`, which will be the "session key".
+
+The scenario proceeds as follows:
+1.  B decides to initiate a session with M.
+2.  M uses B's initiation message to start a session with A, pretending to be B.
+3.  M relays the subsequent messages between A and B.
+4.  A completes a session, believing its peer is B.
+5.  B completes a session, believing its peer is M.
+
+**3. Concrete Message Trace**
+
+- **Parties and Keys:**
+    - Honest: A, B
+    - Adversary: M
+    - Key: A and B share `kAB`.
+
+- **Trace:**
+    1.  `B -> M : tagITMS1 . NB`
+        *   B initiates a session with M and sends a fresh nonce `NB`.
+
+    2.  `M(B) -> A : tagITMS1 . NB`
+        *   M intercepts the message and forwards `NB` to A, impersonating B. A now thinks B wants to start a session.
+
+    3.  `A -> M(B) : senc{ tagITMS3 . NA . NB . B . Text2 }kAB`
+        *   A generates its own nonce `NA`, includes B's nonce `NB` and B's identity `B`, and encrypts the payload with the key `kAB`. A sends this message, believing it is for B.
+
+    4.  `M -> B : senc{ tagITMS3 . NA . NB . B . Text2 }kAB`
+        *   M intercepts the message and forwards it to B.
+
+    5.  `B -> M : senc{ tagITMS2 . NB . NA . Text4 }kAB`
+        *   B receives the message. Although B was expecting a reply from M, this message decrypts successfully with the key `kAB` that B shares with A. B verifies its nonce `NB` and its identity `B`. Because the message does not contain the sender's identity (A), B may wrongly assume the session with M is proceeding. B completes its part of the protocol by sending the final encrypted message, intended for M.
+
+    6.  `M -> A : senc{ tagITMS2 . NB . NA . Text4 }kAB`
+        *   M intercepts the final message and forwards it to A.
+
+- **Explanation of Outcome:**
+    - **A's View:** A receives a valid response to its challenge `NA`, correctly encrypted with the key `kAB`. A concludes it has successfully established a session with peer **B**.
+    - **B's View:** B initiated a session with M and received a cryptographically valid sequence of messages in response to its nonce `NB`. Since message `[m2]` lacks the sender's identity, B has no information to contradict its initial assumption that the peer is M. B concludes it has established a session with peer **M**.
+
+This results in an identity mis-binding: A and B share a session key (`kAB`), but B is mistaken about the identity of its peer (M instead of A).
+
+---7: Resistance against Replay Attack ---
+Result: yes
+Reasoning: (not provided)
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>The protocol does not derive a session-specific traffic key. It uses the long-term shared key `kAB` as the traffic key for all sessions between the same pair of agents. An honest party, A, can start two distinct initiator sessions with B. Both sessions will use the same traffic key, `kAB`. This violates the condition that for any given traffic key, there is at most one honest initiator session.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning: (not provided)

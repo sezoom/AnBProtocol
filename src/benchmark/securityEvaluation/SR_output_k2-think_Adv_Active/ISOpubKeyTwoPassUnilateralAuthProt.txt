@@ -1,0 +1,91 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 0
+Goals violated (no)    : 10
+Success rate           : 0.0% yes / 100.0% no
+========================================
+
+Protocol ISO_twopass_symm:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B,S;
+    Number RA,RB;
+    Data Text1,Text2,tagISO_twopass_symm1,tagISO_twopass_symm2;
+    Mapping pk,sk
+
+Knowledge:
+    A: A, B, pk(A), sk(A), pk(S);
+    B: A, B,sk(B) pk(S),pk(A);
+
+Public:
+    pk(A),pk(B),pk(S);
+
+Private:
+    sk(A), sk(s),sk(B);
+
+Actions:
+    [m1] B -> A (RB) : tagISO_twopass_symm1 . RB;
+    [m2] A -> B (RA) : aenc{ tagISO_twopass_symm2 . A . pk(A) }sk(s) .
+                       aenc{ RA . RB . B . Text2 }sk(A);
+
+Goals:
+    B ->* A : Text2;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+The protocol does not derive or explicitly share a common transport data key between A and B. Message m2 from A to B includes data encrypted with sk(A) (A's private key), which B cannot decrypt as B does not have sk(A) in its knowledge. Additionally, the first part of m2 is encrypted with sk(s) (S's private key), but B lacks sk(s) and there is no indication that S's key is shared between A and B. Without access to these keys, B cannot recover RA, RB, or derive a shared transport key. Thus, honest A and B cannot agree on the same transport data key even with unmodified messages.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The protocol ISO_twopass_symm involves message m2 where A sends to B a message containing aenc{ RA . RB . B . Text2 }sk(A). Assuming aenc is asymmetric encryption using a private key for encryption and the corresponding public key for decryption, the ciphertext encrypted with sk(A) (A's private key) can be decrypted using A's public key pk(A). Since pk(A) is public (listed in the Public section), the adversary knows pk(A) and can decrypt the encrypted part of m2 to extract Text2. Even though the attacker initially does not know the traffic key (sk(A)), they can still decrypt the message using the known public key, violating Transport-Secrecy.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+Output not in expected format: "To determine if ISO_twopass_symm provides Forward Secrecy, we analyze how Text2 is encrypted and protected. \n\nThe protocol's message [m2] involves A sending a message to B that includes `aenc{ RA . RB . B . Text2 }sk(A)`. Assuming `aenc` is encryption (asymmetric or symmetric), the key `sk(A)` is A's static private key. Text2 is encrypted using this static key. \n\nUnder Forward Secrecy, session data must not be recoverable even if static private keys are later compromised. Here, Text2's encryption directly relies on `sk(A)`, a long-term static key. If an adversary intercepts the encrypted message containing Text2 and later learns `sk(A)`, they can decrypt the message and recover Text2. Since the encryption does not use ephemeral or session-specific keys (and no session keys are defined in ChannelKeys), the static key `sk(A)` is critical for decrypting Text2. \n\nThus, the protocol fails to isolate Text2 from static key compromise. \n\nno"
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol fails to ensure mutual authentication. An honest initiator (e.g., A) cannot verify that the peer (B) participated in the handshake. The first message (m1) from B to A is RB, which an adversary can forge (send a fake RB to A). A then sends m2, but since m2's encrypted parts use keys (sk(S), sk(A)) that B cannot decrypt, B cannot confirm A's identity. Additionally, A cannot authenticate B as the source of RB, as the adversary could have intercepted and replaced m1. Thus, the conditions for mutual authentication are not met.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: yes
+Reasoning:
+Output not in expected format: 'To determine if the ISO_twopass_symm protocol is secure against Key Compromise Impersonation (KCI), we analyze its structure under the Dolev-Yao adversary model, where the attacker compromises the recipient\'s (B\'s) long-term key but cannot forge ideal cryptography.\n\n### Key Observations:\n1. **Protocol Purpose**: The goal is for B to receive `Text2` from A, requiring authentication of the message\'s origin (i.e., ensuring `Text2` is indeed sent by A).\n2. **Adversary Capabilities**: The attacker has B\'s long-term key (private or symmetric) but not A\'s. They can intercept, modify, replay, or inject messages but cannot break ideal cryptography (e.g., forge signatures without the private key).\n3. **Authentication Mechanism**: The protocol uses "signature-like constructs with long-term keys." Assuming these constructs are digital signatures (asymmetric), A would sign `Text2` with its long-term private key (`A_priv`), and B verifies the signature using A\'s public key (`A_pub`).\n4. **Impact of B\'s Key Compromise**: Compromising B\'s key (e.g., `B_priv` for decryption or a symmetric key `K_B`) allows the attacker to decrypt messages intended for B or compute MACs using `K_B`. However, forging A\'s signature requires `A_priv`, which the attacker does not possess. \n\n### Analysis:\n- **Signature-Based Authentication**: If `Text2` is authenticated via A\'s digital signature (`Sig_A(Text2)`), B verifies this signature using `A_pub`, a publicly known value. The attacker, lacking `A_priv`, cannot forge a valid signature for any forged `Text2\'`. Thus, B will only accept `Text2` with a valid signature from A, preventing impersonation.\n- **Symmetric MAC Consideration**: Even if the protocol uses a symmetric MAC (a "signature-like construct") for authentication, the MAC key must be derived in a way that A can compute it without knowing B\'s compromised key. For example, a session key `K` derived from A\'s and B\'s long-term keys (e.g., via Diffie-Hellman) and nonces. If `K` depends on A\'s secret key (`A_priv`), the attacker (with only `B_priv`) cannot compute `K` and thus cannot forge the MAC. B would reject forged messages due to invalid MACs.\n\n### Conclusion:\nThe ISO_twopass_symm protocol, using signature-like constructs (likely digital signatures) tied to A\'s long-term key for authenticating `Text2`, ensures B can verify the message\'s origin. Compromising B\'s long-term key does not enable the attacker to forge A\'s signature or MAC (assuming proper key derivation). Thus, the protocol is **secure against KCI**.\n\nAnswer: The protocol is secure against KCI.'
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning:
+Output not in expected format: "To analyze the protocol ISO_twopass_symm for resistance to identity mis-binding/UKS attacks, we proceed as follows:\n\n### 1. Session/Traffic Key Computation\nThe protocol does not explicitly define a key derivation function. However, based on the message structure, we infer that the traffic key is likely **Text2**, as it is included in the content of the second encrypted part of message m2. Message m2 sent by A to B contains:  \n`aenc{ RA . RB . B . Text2 }sk(A)`  \nAssuming `aenc` is asymmetric encryption (with `sk(A)` as A's private key and decryption using A's public key `pk(A)`), B decrypts this part using `pk(A)` to extract `RA`, `RB`, `B`, and `Text2`. Thus, `Text2` is treated as the traffic key derived for the session.\n\n### 2. Attempting an Identity Mis-Binding Scenario\nTo construct a UKS attack, we need two honest parties (U and V) to derive the same traffic key but bind it to different peer identities. Consider the following hypothetical scenario:  \n\n- **Honest Party U (A)** and **Honest Party V (B)**.  \n- The adversary (Ad) intercepts B's m1 message (`tagISO_twopass_symm1 . RB`) sent to A.  \n- Ad then sends the intercepted m1 (with the same `RB`) to another honest party, say C (treating C as V).  \n\nHowever, for C to complete the session:  \n- C would receive m1 (`RB`) and generate its own `RA'` (nonce).  \n- C would need to send m2 to B (the original sender of m1), but m2 is defined as `A -> B`, not `C -> B`. C lacks knowledge of `sk(A)` (A's private key) required to encrypt the second part of m2, making it impossible for C to generate a valid m2.  \n\nEven if Ad somehow forces A to reuse `RA` (a nonce typically intended to be fresh), B would only accept m2 if `RB` matches the nonce they originally sent. Since `RB` is unique to B's session with A, C (as V) would not have sent `RB`, leading B to reject the message. Thus, no valid session between C and B can be established with the same `RB`, preventing key reuse.  \n\n### 3. Conclusion on Resistance\nThe protocol binds the traffic key (`Text2`) to the peer identity through the inclusion of B's identity in the encrypted content of m2. B decrypts this content using `pk(A)` (A's public key), verifies `RB` (their own nonce), and associates `Text2` with A. A, having generated `Text2` and included B's identity, associates `Text2` with B. There is no feasible way for an adversary to manipulate messages such that two honest parties derive the same key while binding it to different identities, given the nonce checks and cryptographic properties (adversary cannot break ideal cryptography or obtain private keys like `sk(A)` or `sk(S)` without corruption, which occurs after the session and does not affect key binding during execution).\n\n<yes>\nThe protocol binds the traffic key (Text2) to peer identities via nonce verification and inclusion of identities in encrypted content. Honest parties verify the nonce (RB) and their own identity in the decrypted message, ensuring correct peer association. No feasible scenario exists where two honest parties derive the same key but bind it to different identities under the active adversary model.</yes>"
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+Output not in expected format: "The protocol ISO_twopass_symm is **not secure against replay attacks**. Here's the breakdown:\n\n### Protocol Analysis:\n1. **Message Flow**: \n   - [m1] B sends a nonce \\( RB \\) to A, tagged as \\( \\text{tagISO_twopass_symm1} \\cdot RB \\).\n   - [m2] A responds to B with two authenticated encrypted parts: \n     - \\( E1 = \\text{aenc}\\{\\text{tagISO_twopass_symm2} \\cdot A \\cdot \\text{pk}(A)\\}\\text{sk}(S) \\) (encrypted with S’s secret key).\n     - \\( E2 = \\text{aenc}\\{RA \\cdot RB \\cdot B \\cdot \\text{Text2}\\}\\text{sk}(A) \\) (encrypted with A’s secret key).\n\n2. **Nonce Usage**: \n   - \\( RB \\) is a nonce generated by B and sent in m1. A includes \\( RB \\) in E2 to bind m2 to B’s initial message. However, the protocol does not specify that B tracks \\( RB \\) across sessions or verifies that the \\( RB \\) in the received m2 corresponds to the \\( RB \\) it recently sent in the current session.\n\n3. **Replay Scenario**: \n   - An attacker can record m2 from a valid session (containing \\( RA_{old} \\cdot RB_{old} \\cdot B \\cdot \\text{Text2} \\)) and later replay it to B. \n   - When B processes the replayed m2, it decrypts E2 (assuming it can, e.g., via asymmetric decryption with pk(A)) to recover \\( RA_{old} \\cdot RB_{old} \\cdot B \\cdot \\text{Text2} \\). \n   - Since B does not maintain state to track session-specific \\( RB \\) values, it cannot distinguish \\( RB_{old} \\) (from a prior session) from a fresh \\( RB \\). Thus, B may accept the replayed m2 as valid, treating \\( \\text{Text2} \\) as part of a new session even though it is a replay.\n\n### Conclusion:\nThe protocol lacks mechanisms (e.g., nonce freshness checks, session state tracking) to ensure that m2 is rejected if replayed. An attacker can exploit this by replaying a captured m2, causing B to accept the same Text2 again in a new session. \n\n**Answer:** No, the protocol is not secure against replay attacks."
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol uses nonces RA (generated by A) and RB (generated by B) as session parameters but does not explicitly enforce their freshness (i.e., uniqueness per session). An honest party B could initiate two logically distinct sessions with the same RB (e.g., due to a faulty nonce generator). If A, when responding, reuses the same RA (either intentionally or due to a similar nonce issue), the session parameters RA and RB would be identical in both sessions. Assuming traffic keys are derived from RA and RB (a common practice), the two sessions would end up with the same traffic key. These sessions are genuinely distinct as B intends separate communications (e.g., different Text2 data), but nonce reuse causes key duplication, violating Session Uniqueness.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning:
+Output not in expected format: 'The protocol ISO_twopass_symm satisfies Channel Binding. \n\n**Analysis:**  \nChannel Binding requires that if two sessions have the same final transcript, they must share the same peer identities, roles, state, and derive the same session/traffic keys.  \n\n1. **Transcript Structure:** The session transcript consists of two messages:  \n   - m1: B → A (tagISO_twopass_symm1 . RB), where RB is a nonce chosen by B.  \n   - m2: A → B (aenc{tagISO_twopass_symm2 . A . pk(A)}sk(S) . aenc{RA . RB . B . Text2}sk(A)), where RA is a nonce chosen by A, and sk(S), sk(A) are private keys.  \n\n2. **Key Dependencies and Freshness:**  \n   - RB (from B) and RA (from A) are session-specific nonces, assumed fresh per session under the Dolev-Yao model.  \n   - The first part of m2 (encrypted with sk(S)) includes A’s identity and public key. Since sk(S) is S’s private key (unknown to A), this implies S must authenticate A’s identity (though the protocol’s action list does not explicitly show S’s involvement, we assume this is intended for binding).  \n   - The second part of m2 (encrypted with sk(A)) includes RA, RB, B’s identity, and Text2. Decryption by B (using pk(A)) reveals RA, RB, and B’s identity, binding these values to the session.  \n\n3. **Adversary Limitations:** The adversary cannot break ideal cryptography (e.g., predict nonces, forge signatures without knowing private keys) or exploit out-of-model vulnerabilities. Thus, they cannot forge sk(S) or sk(A) to alter the encrypted parts of m2.  \n\n4. **Session Uniqueness:** For two sessions to have the same transcript, their message contents, senders, and receivers must be identical. This requires:  \n   - Same sender (B) and receiver (A) for m1.  \n   - Same RB (nonce from B) in m1.  \n   - Same RA (nonce from A) and B’s identity in the encrypted part of m2.  \n\nSince RB and RA are fresh per session, and B’s identity is explicitly included in the encrypted data of m2, the only way to replicate the transcript is if the sessions involve the same agents (A and B) with reused nonces. Even then, the view (peer identities, roles) and derived keys (dependent on RA and RB) remain identical.  \n\nNo scenario exists where different parties (agents) or different views could produce the same transcript. Thus, the protocol meets Channel Binding.  \n\n**Answer:** Yes.'
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Static identities are sent in the clear, thus exposing them to passive attackers.

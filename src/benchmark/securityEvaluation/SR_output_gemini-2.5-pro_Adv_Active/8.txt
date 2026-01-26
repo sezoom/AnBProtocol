@@ -1,0 +1,139 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol Eight:
+
+Declarations:
+    aenc/2;
+    h/1;
+
+Types:
+    Agent A,B;
+    Number N;
+    Data M;
+    Function h;
+    Mapping pk
+
+Knowledge:
+    A : A, sk(A), pk(A), pk(B), B;
+    B : B, sk(B), pk(B), pk(A), A;
+
+Public:
+    A,B,pk(A), pk(B);
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [step1] A -> B (M) : aenc{ M }sk(A);
+    [step2] B -> A (N) : pk(B) . B . aenc{ N }sk(B);
+    [step3] A -> B     : aenc{ pk(A) . N }pk(B);
+    [step4] B -> A     : h(M . B . N);
+
+Goals:
+ B ->* A : A . M;
+ A ->* B : B . N;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+At the end of the protocol, both initiator A and responder B possess the same values M and N. Step 3 confirms to B that A has correctly received N. Step 4 confirms to A that B has correctly received M and is using the same N. Since both parties are assured they share the same state (M, N), any transport key derived from this state will be identical for both.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+In step 1, the secret data M is sent encrypted with the private key sk(A). This is equivalent to a signature. The adversary knows the corresponding public key pk(A) and can use it to decrypt the message, thus learning M.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The application data `M` is sent in step 1 within the message `aenc{ M }sk(A)`. This term represents the message `M` signed with A's private key, `sk(A)`. A signature provides authenticity and integrity, but not confidentiality. An active adversary can intercept this message and read the cleartext `M` directly. Since the adversary can learn the application data during the session, the protocol fails to provide even basic confidentiality, and therefore cannot provide Forward Secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to an impersonation attack. The first message, `aenc{ M }sk(A)`, does not include the identity of the intended recipient (B) inside the signature. An adversary, I, can trick A into initiating a session with I. The adversary can then take A's first message, `aenc{ M }sk(A)`, and replay it to B. The adversary can use public information and the subsequent message from B to complete the handshake with B. B will believe it has successfully authenticated A, but A never intended to talk to B and did not participate in that specific handshake.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+The protocol is vulnerable to a replay attack allowing impersonation. An attacker can replay an old step 1 message, `aenc{M}sk(A)`, from an honest agent A to the recipient B. The attacker then intercepts B's nonce `N` from step 2 and can forge the step 3 message, `aenc{pk(A) . N}pk(B)`, as it does not require any secret from A. B will decrypt this message and wrongly conclude it is in a live session with A, thus accepting the replayed message M.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to an identity mis-binding (Unknown Key-Share) attack because the initiator's identity is not included in the material used to derive the session authenticator/key. An adversary can mount an attack where an honest initiator (Alice) believes she has established a session key with an honest responder (Bob), but Bob believes he has established the same session key with the adversary.
+
+**Attack Scenario Description**
+
+Let's denote the honest parties as Alice (A) and Bob (B), and the adversary as Intruder (I).
+
+*   **Alice's Goal:** Establish a session with Bob.
+*   **Bob's Goal:** Establish a session with whoever contacts him (in this case, he will believe it's the Intruder).
+*   **Adversary's Goal:** Make Alice and Bob compute the same key, where Alice thinks the key is shared with Bob, and Bob thinks the key is shared with the Intruder.
+
+**Message Trace**
+
+1.  `A -> I : aenc{ M }sk(A)`
+    *   Alice initiates a session intended for Bob. She signs her nonce `M` and sends it. The Intruder `I` intercepts this message.
+
+2.  `I -> B : aenc{ M }sk(I)`
+    *   The Intruder verifies the signature on the intercepted message using `pk(A)` to learn `M`.
+    *   The Intruder then initiates a new session with Bob, re-using Alice's nonce `M` but signing it with its own key, `sk(I)`.
+    *   Bob receives this message, verifies the signature with `pk(I)`, and believes the Intruder has initiated a session with him.
+
+3.  `B -> I : pk(B) . B . aenc{ N }sk(B)`
+    *   Bob responds to the Intruder with his identity `B`, his public key `pk(B)`, and his signed nonce `N`.
+
+4.  `I -> A : pk(B) . B . aenc{ N }sk(B)`
+    *   The Intruder forwards Bob's unmodified response to Alice.
+    *   Alice receives the message, sees the identity `B`, and successfully verifies the signature on `N` using `pk(B)`. She now believes she is in a session with Bob.
+
+5.  `A -> I : aenc{ pk(A) . N }pk(B)`
+    *   Alice confirms she has `N` by encrypting it with Bob's public key. She includes her own public key `pk(A)` to identify herself to the peer. The Intruder intercepts this.
+
+6.  `I -> B : aenc{ pk(I) . N }pk(B)`
+    *   The Intruder cannot simply forward message 5, as that would reveal Alice's identity to Bob.
+    *   Instead, the Intruder constructs a new message. It takes the nonce `N` (from message 3) and its own public key `pk(I)`, encrypts them with Bob's public key `pk(B)`, and sends it to Bob.
+    *   Bob decrypts the message with his private key `sk(B)`. He sees his nonce `N` and the Intruder's public key `pk(I)`, which confirms he is talking to the Intruder.
+
+7.  `B -> I : h(M . B . N)`
+    *   Bob is now convinced he has a session with the Intruder. He computes the final value `K = h(M . B . N)` and sends it to the Intruder.
+    *   **Bob's final state:** He believes he shares a key `K` with the Intruder `I`.
+
+8.  `I -> A : h(M . B . N)`
+    *   The Intruder forwards Bob's final message to Alice.
+    *   Alice also computes `K = h(M . B . N)` using her original nonce `M` and the values `B` and `N` she received in step 4. The value she computes matches the one she received.
+    *   **Alice's final state:** She believes she shares the same key `K` with Bob `B`.
+
+**Conclusion**
+
+Both Alice and Bob accept and compute the identical value `K = h(M . B . N)`. However, Alice's view of the session is `(A, B, K)` while Bob's view is `(B, I, K)`. This is a successful identity mis-binding attack.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a replay attack on the first message. An attacker can capture `[step1] aenc{ M }sk(A)` and replay it to B at a later time. Since this message contains no nonce or timestamp to ensure freshness, B will accept it as a valid, new message from A, initiating a new protocol run with old data.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>The protocol does not mandate that the initiator's data `M` or the responder's number `N` must be fresh for each session. If an initiator `A` starts two distinct sessions with responder `B` using the same `M`, and `B` responds with the same `N` in both sessions, the two logically separate sessions will produce an identical handshake transcript. This violates the principle that a given transcript should correspond to at most one initiator session and one responder session.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+In step 2, agent B sends its identity `B` and its public key `pk(B)` in the clear. An adversary can directly observe these values from the network traffic to identify B as a participant.

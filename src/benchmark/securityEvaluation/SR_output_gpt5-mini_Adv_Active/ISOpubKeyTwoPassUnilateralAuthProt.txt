@@ -1,0 +1,89 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 4
+Goals violated (no)    : 6
+Success rate           : 40.0% yes / 60.0% no
+========================================
+
+Protocol ISO_twopass_symm:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B,S;
+    Number RA,RB;
+    Data Text1,Text2,tagISO_twopass_symm1,tagISO_twopass_symm2;
+    Mapping pk,sk
+
+Knowledge:
+    A: A, B, pk(A), sk(A), pk(S);
+    B: A, B,sk(B) pk(S),pk(A);
+
+Public:
+    pk(A),pk(B),pk(S);
+
+Private:
+    sk(A), sk(s),sk(B);
+
+Actions:
+    [m1] B -> A (RB) : tagISO_twopass_symm1 . RB;
+    [m2] A -> B (RA) : aenc{ tagISO_twopass_symm2 . A . pk(A) }sk(s) .
+                       aenc{ RA . RB . B . Text2 }sk(A);
+
+Goals:
+    B ->* A : Text2;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+A chooses Text2 and sends it inside aenc{RA.RB.B.Text2}sk(A); an honest B (knowing pk(A)) will decrypt and recover the same Text2. Thus if both parties are honest and messages are not modified they end up with the same transport key. (With pre-shared keys the shared key is already the same by assumption.)
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+m1 carries RB in the clear. m2 carries two asymmetric encryptions: aenc{tagISO_twopass_symm2 . A . pk(A)}sk(s) and aenc{RA . RB . B . Text2}sk(A). Both are encrypted with private keys (sk(s) and sk(A)) and thus are decryptable with the corresponding public keys pk(S) and pk(A), which are public. In particular Text2 is recoverable by anyone who sees m2 (using pk(A)), so the transport message is not secret — Transport‑Secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The application data Text2 is carried inside the second component of message m2: aenc{ RA . RB . B . Text2 }sk(A). That ciphertext is bound to A’s long‑term key material (the protocol uses A’s static key for that protection), so an attacker who recorded the run can decrypt that recorded ciphertext after later learning A’s static private key. (Similarly the first component is protected by S’s long‑term key and would also become readable after S’s key compromise.) Hence learning long‑term keys after session end allows recovery of Text2, so Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The first message m1 carries RB in the clear with no integrity/authentication, so A has no proof RB actually originated from B. An active adversary can inject or replay an RB claiming to be from B and cause A to complete the protocol believing it talks to B, even though B did not participate. The server-signed certificate and A's signature in m2 do not repair this (they bind A and the signed payload but do not authenticate the origin of m1), so the mutual-authentication condition is not satisfied.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: yes
+Reasoning: (not provided)
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol allows replay of the first message (m1): B's message is just "tag . RB" with no binding to a specific session or any recipient-side freshness check, so an adversary who recorded a previous m1 can resend it to A and A will accept it and produce the corresponding m2 again. That means a recorded message can be replayed to make an honest recipient accept it as fresh/valid in a new session.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol does not derive any fresh symmetric traffic key; the only cryptographic material sent is a static server-signed certificate aenc{tagISO_twopass_symm2 . A . pk(A)}sk(S) (identical across sessions) and A's signature aenc{RA . RB . B . Text2}sk(A) that can be recorded and replayed. An attacker who records A's m2 can replay it to B (or cause B to reuse RB) to produce a second, distinct responder session that has the same handshake transcript (same certificate and same signed RA,RB,B,Text2) as the first session. Because there is no separate per-session traffic-key derivation, multiple honest sessions can end up using the same observable transcript / key material. Hence Session Uniqueness is violated.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning:
+Justification: The second message contains an S-signed certificate binding A to pk(A) and an A-generated signature/encryption aenc{RA . RB . B . Text2}sk(A) that explicitly includes RA, RB and the responder identity B plus Text2. Under the Dolev–Yao assumptions (no breaking of signatures/encryption), these signed fields cannot be forged or altered by the adversary, so any two sessions that present the same final transcript must have the same A and B identities, same nonces RA/RB and the same Text2 (hence the same derived traffic). Therefore the protocol enforces channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The second message carries explicit identities in plaintext-like form: aenc{ tagISO_twopass_symm2 . A . pk(A) }sk(s) and aenc{ RA . RB . B . Text2 }sk(A). These are "asymmetric" operations using sk(S) and sk(A) so anyone with the corresponding public keys (pk(S), pk(A) — which are public in the model) can recover/verify those contents. Thus the static identities A and B (and pk(A)) are exposed to an eavesdropper of the session, so Identity Hiding is not satisfied.

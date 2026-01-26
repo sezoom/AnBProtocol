@@ -1,0 +1,105 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 5
+Goals violated (no)    : 5
+Success rate           : 50.0% yes / 50.0% no
+========================================
+
+Protocol SIGNED_DIFFIE_HELLMAN:
+Declarations:
+    aenc/2;
+    senc/2;
+    hash/1;
+    g/0;
+    kdf/2;
+
+Types:
+    Agent A,B;
+    Number x,y,RA,RB;
+    Function hash,kdf;
+    Mapping pk,sk;
+
+Knowledge:
+    A : A, B, pk(A), sk(A), pk(B);
+    B : A, B, pk(B), sk(B), pk(A);
+Public:
+   A,B, pk(A), pk(B), g();
+
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [step1] A -> B (x) :
+        g()^x;
+
+    [step2] B -> A (y) :
+        g()^y .
+        senc{ aenc{ hash(g()^y . g()^x) }sk(B) }kdf( (g()^x)^y , "STS" );
+
+    [step3] A -> B () :
+        senc{ aenc{ hash(g()^x . g()^y) }sk(A) }kdf( (g()^y)^x , "STS" );
+
+Goals:
+    B -> A : hash(g()^x . g()^y);
+    A -> B : hash(g()^x . g()^y);
+
+    DHkey secret between A,B;
+
+ChannelKeys:
+    K(A,B): kdf( (g()^x)^y , "STS" );
+    K(B,A): kdf( (g()^x)^y , "STS" );
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both sides derive the transport key as `kdf((g^x)^y,"STS")`: B uses it in step2 as `kdf((g()^x)^y,"STS")`, and A uses it in step3 as `kdf((g()^y)^x,"STS")`; by Diffie–Hellman commutativity `(g^x)^y = (g^y)^x = g^(xy)`, so honest peers completing without modification end up with the same key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+The only transport messages of type Data/private are in steps 2 and 3: `senc{ aenc{ hash(g()^y . g()^x) }sk(B) }kdf((g()^x)^y,"STS")` and `senc{ aenc{ hash(g()^x . g()^y) }sk(A) }kdf((g()^y)^x,"STS")`. The traffic key is `kdf((g()^x)^y,"STS")` (same as `kdf((g()^y)^x,"STS")`). With honest endpoints and attacker not initially knowing this key, in the Dolev–Yao model they cannot derive it from public `g()^x, g()^y` (no DH exponent extraction), hence cannot decrypt the `senc` payloads to learn `hash(g()^x.g()^y)` or any other private term sent under that key.
+
+---3: Forward Secrecy ---
+Result: yes
+Reasoning:
+The only key that protects the session’s application data (the `senc{...}kdf((g()^x)^y,"STS")` encryptions) is derived from the ephemeral Diffie–Hellman shared secret `(g()^x)^y`. After the session ends, even if the adversary learns all static private keys `sk(A), sk(B)` and any PSKs, they still cannot compute `(g()^x)^y` from the recorded public values `g()^x` and `g()^y` under the Dolev–Yao “ideal cryptography” assumption (no DH break / no discrete-log). The signatures (the `aenc{hash(...)}sk(*)` parts) provide authentication but do not reveal the DH exponent or shared secret. Therefore previously recorded session ciphertexts remain undecryptable, so Forward Secrecy holds.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol does not bind identities to the handshake: the signed values are only `hash(g^y . g^x)` / `hash(g^x . g^y)` and do not include `A` and `B`. Under a Dolev–Yao active adversary, this allows an unknown key-share attack: an honest initiator can complete believing the peer is `X`, while the signature they verify is from some other honest party `B` (relayed by the adversary), because nothing in the signed transcript asserts “this DH exchange is with X”. Therefore the “if initiator completes claiming to talk to X, then X participated” mutual-authentication condition fails.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises **sk(B)** (recipient B’s long‑term signing key), they can impersonate **A to B**: start a run with B sending \(g^x\), receive \(g^y\), compute the session key \(K = kdf((g^y)^x,"STS")\), and then send step3 as  
+\(\text{senc}\{\text{aenc}\{\text{hash}(g^x \cdot g^y)\}_{sk(B)}\}_K\).  
+B will decrypt under \(K\) and “verify” the inner signature using \(pk(A)\), but since the signature is checked over a term built only from the public DH values (and not bound to identities/roles in a way that prevents this substitution), B can be made to accept the message as if it came from A even though the attacker only used the compromised recipient key.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+A can be made to accept **step2** more than once: the message from B to A is `g^y` together with an authenticated hash of `(g^y . g^x)` encrypted under `kdf((g^x)^y,"STS")`. If an adversary records a valid step2 for some session `(x,y)` and later replays the same step2 to A while A is again using the same `x` (the model has no freshness/uniqueness constraint for `x` and no session identifier/nonce), A will recompute the same DH key and accept the replay as valid in the new run. Thus a protocol message may be accepted more than once by the same recipient.
+
+---8: Session Uniqueness ---
+Result: yes
+Reasoning: (not provided)
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+B’s signature is on `hash(g^y . g^x)` while A’s is on `hash(g^x . g^y)`, so an active adversary can swap/relay the unauthenticated DH shares between different sessions/peers and still make the final transcript (the encrypted signed hashes) match across two sessions even though the peers’ views (who they are talking to / which DH shares they used) differ, breaking channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+B’s and A’s static identities are revealed by the signature verification key needed for `aenc{…}sk(B)` / `aenc{…}sk(A)`: an eavesdropper can try verifying/decrypting the inner signed value with candidate public keys `pk(i)` (or certificates) and learn which long‑term key produced it, even though it is wrapped in `senc` under the DH-derived key.

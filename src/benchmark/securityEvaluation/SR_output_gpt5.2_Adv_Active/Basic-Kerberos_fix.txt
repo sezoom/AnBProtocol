@@ -1,0 +1,101 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol Basic_Kerberos:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent          A, B, S;
+    Number         nA, tA, tL;
+    Symmetric_key  kAS, kBS, kAB;
+
+Knowledge:
+    A: A, B, S, kAS;
+    B: A, B, S, kBS;
+    S: A, B, S, kAS, kBS;
+
+Public:
+    A, B, S;
+
+Private:
+    kAS, kBS;
+
+Actions:
+
+    [m1] A -> S (nA): A . B . nA;
+
+    [m2] S -> A (kAB, tL) : senc{ kAB . B . nA . tL . senc{ kAB . A . tL }kBS }kAS;
+
+    [m3] A -> B (tA): senc{ kAB . A . tL }kBS
+                               . senc{ A . tA }kAB;
+
+    [m4] B -> A    : senc{ tA }kAB;
+
+Goals:
+    A ->  B : (A, B, kAB, tA);
+    B ->  A : (A, B, kAB, tA);
+    kAB secret between A,B,S;
+
+ChannelKeys:
+    K(A,B) : kAB;
+    K(B,A) : kAB;
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Because with no message modification and A/S and B honest: S generates a single fresh `kAB` and sends it to A inside `senc{...}kAS` (only A can decrypt). A forwards to B the ticket `senc{ kAB . A . tL }kBS` (only B can decrypt), so B recovers the *same* `kAB` chosen by S. Messages `[m3]`–`[m4]` then confirm both sides can encrypt/decrypt under that `kAB` via the shared nonce `tA`, ensuring they end the run using the same transport key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+Transport messages of type **Data** or **private terms** here include the private long-term keys **kAS, kBS** and any ciphertexts containing them; none are ever sent in the clear. The channel traffic key is **kAB** (ChannelKeys K(A,B)=kAB and K(B,A)=kAB). In all runs with honest endpoints, every occurrence of kAB on the wire is always under **senc{…}kAS** (m2) or **senc{…}kBS** (ticket part of m2 and m3), so an attacker who does not initially know kAB cannot derive it or decrypt the traffic protected under kAB (e.g., m3 second part and m4). Under the Dolev–Yao assumptions and with kAS,kBS private, the attacker cannot obtain kAB from observed traffic, hence Transport-Secrecy holds.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+If the adversary records the run and, after the session ends, learns the long‑term symmetric keys \(kAS\) and \(kBS\), they can decrypt message [m2] using \(kAS\) to recover \(kAB\). With \(kAB\) they can then decrypt the \(kAB\)-encrypted parts of [m3]/[m4] (and any application data protected under \(kAB\)). Since the session key \(kAB\) is transported encrypted under long‑term keys (not derived from ephemeral DH), compromise of long‑term keys reveals past session keys, so forward secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+B’s accept does not guarantee A intentionally sent the plaintext on that channel: the “authenticator” `senc{A . tA}kAB` has no freshness bound to B (no B identity, no nonce from B, and `tA` is not checked/linked to `tL` in the model), so an active adversary who learns `kAB` later (allowed by the model’s post-compromise capability) can forge `senc{A . tA}kAB`, send it with the ticket to B, obtain `senc{tA}kAB` from B, and then send that to A to complete A’s run—making both parties complete without A having intentionally sent that message.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises **B’s long‑term key kBS**, they can impersonate **A to B**: intercept A’s [m3], decrypt the ticket `senc{ kAB . A . tL }kBS` to learn the fresh session key **kAB**, then forge the authenticator `senc{ A . tA* }kAB` for any chosen `tA*` and send `[m3]` to B. B accepts it as coming from A and will complete [m4] under kAB, so KCI resistance fails.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+S generates kAB and sends it to A under kAS together with the ticket `senc{kAB.A.tL}kBS`; B learns kAB only by decrypting that ticket under kBS, and A/B confirm possession via `senc{A.tA}kAB` and `senc{tA}kAB`. However, B’s ticket in [m3] is not bound to B’s own identity (it contains only `kAB.A.tL`), and the authenticator is not bound to B either, so an active attacker can replay/forward A’s ticket+authenticator intended for B to some other honest principal C, who will accept it as a session “with A” under the same kAB, while A believes the same kAB is with B (UKS/misbinding).
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+B can be made to accept replayed `[m3]` messages: the “ticket” `senc{ kAB . A . tL }kBS` is not bound to A’s fresh `tA` and B has no explicit nonce/session identifier from B to ensure uniqueness. An attacker who records a valid `[m3]` can later replay the same `ticket` together with the previously seen authenticator `senc{ A . tA }kAB`; B decrypts the ticket to get `kAB`, decrypts the authenticator, and will accept again unless B maintains state to detect reuse of `tA` (not specified).
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol is vulnerable to session merging because the “traffic key” \(kAB\) is chosen by \(S\) and is not bound to a unique initiator session: there is no guarantee (in the model/protocol) that \(S\) generates a fresh \(kAB\) per request, and the key derivation does not incorporate the initiator’s freshness \(nA\) or any session identifier. If \(S\) reuses the same \(kAB\) for two distinct requests from the same honest \(A\) (with different fresh \(nA\) values), then \(A\) runs two logically distinct initiator sessions that both end with the same traffic key \(kAB\). The corresponding responder-side runs at \(B\) can also be made distinct by choosing different fresh timestamps/nonces \(tA\) in message [m3], yet both end using the same \(kAB\), violating “at most one session per traffic key.”
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+An active attacker can replay an old `[m2]` response from `S` to `A` (it is only bound to `nA`, which can repeat, and there is no freshness/unique-session identifier enforced), causing `A` to accept the old `kAB`/ticket while `B` may be in a different session/state. Thus two sessions can end up with the same final transcript (same `[m3],[m4]` under the replayed `kAB`) but with different “views” (intended peer/state or lifetime), violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+[m1] sends A and B in cleartext (`A . B . nA`), so a passive/active observer can directly learn which long-term identities are participating in the session without knowing any static private keys.

@@ -1,0 +1,131 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol ten:
+
+Declarations:
+    aenc/2;
+    senc/2;
+    h/1;
+
+Types:
+    Agent A,B;
+    Symmetric_key Kf;
+    Data M;
+    Function h;
+    Mapping pk,sk;
+
+Knowledge:
+    A : A,B, sk(A), pk(A),pk(B), M;
+    B : B,A, sk(B), pk(B), pk(A);
+
+Public:
+    A,B,pk(A), pk(B);
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [msg1] A -> B (Kf) : A . pk(A) . Kf . aenc{ Kf }sk(A);
+    [msg2] B -> A      : B . pk(B) . h(Kf);
+    [msg3] A -> B      : aenc{ senc{ M }Kf . A . B }pk(B);
+
+Goals:
+    B ->* A : Kf;
+
+ChannelKeys:
+    K(A,B): Kf;
+    K(B,A): Kf;
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Because A supplies Kf in msg1 (aenc{Kf}sk(A) signs it) and the ChannelKeys state the same symmetric key Kf is used in both directions. If both parties are honest and messages are not modified, B obtains the same Kf from msg1 and A verifies B's possession via h(Kf) in msg2, so both ends use the identical transport key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+Messages:
+- msg1: A -> B : A . pk(A) . Kf . aenc{Kf}sk(A)
+- msg2: B -> A : B . pk(B) . h(Kf)
+- msg3: A -> B : aenc{ senc{M}Kf . A . B }pk(B)
+
+Traffic key: Kf (given in ChannelKeys for A↔B).
+
+Justification:
+- Kf is transmitted in clear in msg1 (explicitly present as Kf) and is also recoverable from aenc{Kf}sk(A) using the public key pk(A). The attacker therefore learns the traffic key during the run.
+- The transport payload protecting M is senc{M}Kf (inside msg3). Once the attacker knows Kf they can break that protection (or, if they later obtain sk(B), they can decrypt the outer aenc and then use the learned Kf to recover M). Because Kf is leaked by the protocol, the Transport-Secrecy property is violated.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+Kf is sent in the clear in msg1 (A . pk(A) . Kf . aenc{Kf}sk(A)). An active Dolev–Yao adversary can record msg1 and msg3. After the session ends and the adversary later learns the static private key sk(B), they decrypt msg3's outer aenc{...}pk(B) to obtain senc{M}Kf, and use the recorded Kf from msg1 to decrypt senc{M}Kf and recover M. Hence the session data is not protected under key compromise — no forward secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+msg2 is unauthenticated and Kf is sent in the clear in msg1. An active adversary who sees msg1 learns Kf and can fabricate/send B . pk(B) . h(Kf) to A (or replay it) without B participating, so A may complete the handshake believing it talked to B when B did not. Likewise, because the adversary knows Kf they can forge or replay plaintexts/MACs under Kf on the established channel, so A may accept a message purportedly from B that B never intentionally sent.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+An active attacker who records a legitimate msg1 (A, pk(A), Kf, aenc{Kf}sk(A)) can later replay that msg1 to B. The attacker (who also controls sk(B)) can then send a forged msg3 = aenc{ senc{M}Kf . A . B }pk(B) (encryption to pk(B) is public) so B decrypts it with sk(B), uses the replayed Kf to recover M and accepts it as from A. Kf is sent in plaintext and there is no freshness binding, so replay + the compromised sk(B) lets the attacker impersonate A to B.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+Justification (concise):
+
+1) How the session key is computed/used
+- Kf is chosen by A and sent in message 1 in the clear together with aenc{Kf}sk(A) (i.e. Kf signed/encrypted with A's private key). No nonce/ephemeral DH is used. The only cryptographic binding of Kf is the asymmetric encryption of Kf (aenc{Kf}sk(X)) which covers Kf alone — identities/recipient are not inside that signed/encrypted term. Kf is then confirmed by the responder via h(Kf) (msg2) and used as the symmetric traffic key to encrypt M in msg3: aenc{ senc{M}Kf . A . B }pk(B).
+
+2) Concrete UKS / identity mis‑binding trace (attacker M is active):
+- 1. A -> (network) [intended B, intercepted by M]: A, pk(A), Kf, aenc{Kf}sk(A)
+  (M learns Kf because it was sent in the clear)
+- 2. M -> B: M, pk(M), Kf, aenc{Kf}sk(M)
+  (M forges a msg1 by re‑encrypting/signing the known Kf with its own sk(M))
+- 3. B -> M: B, pk(B), h(Kf)
+  (B verifies aenc{Kf}sk(M) with pk(M), accepts Kf as coming from M, and replies with h(Kf) to M)
+- 4. M -> A: B, pk(B), h(Kf)
+  (M forwards B's confirmation unmodified to A)
+- 5. A -> B: aenc{ senc{M}Kf . A . B }pk(B)
+  (A proceeds, believing B holds Kf; M can forward this to B)
+
+Why this succeeds / why views differ
+- A: sees h(Kf) apparently from B (step 4) and believes B acknowledged/holds Kf — A associates Kf with peer identity B.
+- B: saw message in step 2 that appeared to come from M (pk(M) and aenc{Kf}sk(M)), verified it, and therefore associates Kf with peer identity M.
+- Both honest parties completed the protocol and share the same Kf, but A thinks the peer is B while B thinks the peer is M (Y ≠ U). The root cause: Kf is sent in clear and the signature/authentication only covers Kf itself and does not bind Kf to the sender identity and/or intended recipient, so an adversary that learns Kf can re‑issue it under its own identity.
+
+Therefore the protocol is not resistant to identity mis‑binding / UKS attacks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+An active attacker can record and replay messages because the protocol contains no freshness guarantees (nonces, timestamps, session IDs, or sequence numbers). For example, an attacker can record msg1 (A -> B: A . pk(A) . Kf . aenc{Kf}sk(A)) and replay it to B later; B has no way to tell this is a replay and will accept Kf again. Likewise msg3 (encrypted to pk(B)) can be replayed and accepted. Hence messages may be accepted more than once.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol does not ensure session uniqueness. Kf is never generated/checked as a fresh per-session nonce or bound to any unique session identifier — it is simply carried in msg1 (and only protected by A’s aenc{Kf}sk(A) signature-like construct). An active adversary can replay or reuse that msg1 to create multiple distinct sessions that all use the same traffic key and produce identical transcripts. Example attack (responder-duplication):
+
+1. Honest A starts an initiator run S1 and sends msg1 = (A, pk(A), Kf, aenc{Kf}sk(A)). The adversary records msg1.
+2. The adversary replays the same msg1 to B at time t1. B accepts it (verifies aenc with pk(A)) and starts responder session R1 using Kf, replies with msg2 = (B, pk(B), h(Kf)), and later accepts msg3 to use Kf for traffic.
+3. The adversary replays the identical msg1 again at a later time t2. B cannot distinguish this from a fresh initiation (no nonce/session id/timestamp), so B starts a separate responder session R2 that also uses the same Kf and produces the same handshake transcript (msg1,msg2,msg3).
+
+R1 and R2 are genuinely distinct sessions (different local session instances, different times, distinct state machines), yet they share the same traffic key and identical transcripts. The same reasoning shows an honest initiator could reuse Kf across multiple initiations, producing multiple initiator sessions with the same traffic key. Because the protocol lacks fresh per-session nonces or session binding, it is vulnerable to session merging/duplication.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol fails channel binding: the fresh key Kf is only signed by A (aenc{Kf}sk(A)) but the signature/first message does not bind Kf to the intended responder (B). Because Kf is sent (and signed) independently of the peer identity, an attacker can replay/relay the signed Kf into a different run (or to a different responder) and obtain matching transcripts (Kf and h(Kf)) while the actual session partner or role differs. In short, Kf is not cryptographically bound to the peer identity, so identical transcripts do not guarantee the same view or same binding of keys to peers.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Messages 1 and 2 explicitly contain the long-term identities and public keys in the clear (msg1: A, pk(A), msg2: B, pk(B)). An observer who does not know private keys therefore immediately learns which static identities participate (msg3 also embeds A and B inside a ciphertext but the identities are already exposed). Hence Identity Hiding is not satisfied.

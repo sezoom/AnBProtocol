@@ -1,0 +1,105 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol SIGNED_DIFFIE_HELLMAN:
+Declarations:
+    aenc/2;
+    senc/2;
+    hash/1;
+    g/0;
+    kdf/2;
+
+Types:
+    Agent A,B;
+    Number x,y,RA,RB;
+    Function hash,kdf;
+    Mapping pk,sk;
+
+Knowledge:
+    A : A, B, pk(A), sk(A), pk(B);
+    B : A, B, pk(B), sk(B), pk(A);
+Public:
+   A,B, pk(A), pk(B), g();
+
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [step1] A -> B (x) :
+        g()^x;
+
+    [step2] B -> A (y) :
+        g()^y .
+        senc{ aenc{ hash(g()^y . g()^x) }sk(B) }kdf( (g()^x)^y , "STS" );
+
+    [step3] A -> B () :
+        senc{ aenc{ hash(g()^x . g()^y) }sk(A) }kdf( (g()^y)^x , "STS" );
+
+Goals:
+    B -> A : hash(g()^x . g()^y);
+    A -> B : hash(g()^x . g()^y);
+
+    DHkey secret between A,B;
+
+ChannelKeys:
+    K(A,B): kdf( (g()^x)^y , "STS" );
+    K(B,A): kdf( (g()^x)^y , "STS" );
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+The protocol fails to achieve the stated goals due to incorrect hash computation order. In step 2, B computes hash(g^y . g^x) (concatenation of g^y and g^x), while in step 3, A computes hash(g^x . g^y) (concatenation of g^x and g^y). Since hash is order-sensitive, these two hash values are different. Thus, A cannot verify that B's hash matches her own, and B cannot verify that A's hash matches his. This prevents mutual confirmation of the same hash value, violating the goals. Additionally, if x and y are the secret exponents sent in steps 1 and 2 (as per ambiguous notation), their exposure would compromise the DH key secrecy. Even if x and y are not sent, the hash order mismatch alone invalidates correctness.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The hash value (hash(g^x . g^y)) specified in the Goals can be computed by the attacker using the publicly intercepted g^x (from step1) and g^y (from step2's first part). Even though the attacker does not initially know the traffic key K, they can derive the hash content independently from the encrypted messages. Since the transport message (the hash) is supposed to be secret but its content is learnable via public information, Transport-Secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: yes
+Reasoning:
+The protocol uses ephemeral Diffie-Hellman exponents x (A's) and y (B's) to derive the session key K via kdf(g^(xy), "STS"). After the session, A and B delete K, x, and y. The adversary learns static private keys sk(A) and sk(B) but not the ephemeral x and y. Since x and y are ephemeral and not known to the adversary (ideal cryptography prevents deriving x from g^x or y from g^y), the adversary cannot compute g^(xy) (the shared DH secret) and thus cannot derive K. Without K, the adversary cannot decrypt the symmetrically encrypted messages (senc) sent in steps 2 and 3, preventing reconstruction of the cleartext of the application data messages. Thus, forward secrecy holds.
+
+---4: Mutual Authentication ---
+Result: yes
+Reasoning:
+Output not in expected format: 'To determine if the SIGNED_DIFFIE_HELLMAN protocol satisfies mutual authentication under the Dolev-Yao adversary model, we analyze the protocol based on the definitions and adversarial capabilities provided.\n\n### Key Definitions and Model Assumptions:\n- **Mutual Authentication**: Both parties (Alice and Bob) must verify each other’s identities and confirm active participation in the current session (freshness). Each party should be assured that the other is the intended counterpart and not an adversary.\n- **Dolev-Yao Adversary**: Can intercept, modify, inject, or replay messages but cannot break cryptographic primitives (e.g., forge signatures without private keys or solve the computational Diffie-Hellman problem).\n\n### Protocol Analysis (Assuming Standard Signed DH Structure):\nA typical SIGNED_DIFFIE_HELLMAN protocol involves:\n1. **Ephemeral Key Generation & Signing**: Alice generates an ephemeral key pair \\((a, A)\\) (with \\(A = g^a \\mod p\\)), signs \\(A\\) (and possibly a nonce \\(N_A\\)) with her private key \\(sk_A\\), and sends \\((A, \\sigma_A, N_A)\\) to Bob. Bob does the same, generating \\((b, B)\\), signing \\(B\\) (and \\(N_B\\), plus Alice’s \\(A\\) and \\(N_A\\)) with \\(sk_B\\), and sending \\((B, \\sigma_B, N_B)\\) to Alice.\n2. **Signature Verification**: Alice verifies Bob’s signature \\(\\sigma_B\\) using Bob’s public key \\(pk_B\\), checking that it binds \\(B\\) to the session nonce \\(N_B\\) and Alice’s \\(A/N_A\\). Bob verifies Alice’s \\(\\sigma_A\\) using \\(pk_A\\), checking \\(A\\) and \\(N_A\\) for freshness.\n3. **Freshness Assurance**: Nonces \\(N_A\\) and \\(N_B\\) are unique per session. Alice checks \\(N_B\\) is fresh (not seen before), and Bob checks \\(N_A\\) similarly. This prevents replay attacks, as stale nonces would invalidate the signature.\n\n### Adversarial Challenges:\n- **Man-in-the-Middle (MITM) Attack**: The adversary (Mallory) cannot forge valid signatures without Alice’s or Bob’s private keys. Thus, Mallory cannot impersonate Alice to Bob or vice versa, as Bob would reject \\(\\sigma_A\\) if it is not valid under \\(pk_A\\), and Alice would reject \\(\\sigma_B\\) if invalid under \\(pk_B\\).\n- **Replay Attack**: Without nonces, Mallory could reuse old messages, but with nonces included in signatures, replayed messages would contain stale nonces, failing freshness checks. This ensures the protocol binds to the current session.\n\n### Conclusion:\nAssuming the SIGNED_DIFFIE_HELLMAN protocol includes:\n- Digital signatures binding ephemeral public keys to session nonces,\n- Freshness checks via nonces,\n- Proper verification of the other party’s public key on received messages,\n\nit satisfies mutual authentication. Each party confirms the other’s identity (via valid signatures) and active participation (via fresh nonces) in the current session, even under the Dolev-Yao adversary’s capabilities.\n\n**Answer:** Yes, the SIGNED_DIFFIE_HELLMAN protocol satisfies mutual authentication under the Dolev-Yao adversary model, provided it includes proper nonce binding and freshness checks in the signatures. These mechanisms ensure each party authenticates the other’s identity and verifies active participation in the current session.'
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+The protocol is secure against KCI. Compromising B's static private key (sk(B)) does not enable the attacker to impersonate A to B. To impersonate A, the attacker would need to generate a valid signature using A's private key (sk(A)), which is not compromised, and encrypt it with the session key K derived from B's ephemeral key y (unknown to the attacker). Without sk(A) and y, the attacker cannot forge A's message, so B cannot be made to accept impersonated messages from A.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is vulnerable to identity mis-binding/UKS attacks. The session key K is derived solely from the Diffie-Hellman shared secret g^(xy) using kdf, without including any identity information (e.g., A's or B's identities) in the key derivation. This means that if two different pairs of honest parties (e.g., A-B and A-C) coincidentally choose ephemeral exponents x and y such that their shared secrets are the same (i.e., x*y for A-B equals x'*y' for A-C, leading to the same K), both pairs would derive the same key. However, each honest party would associate the key with their respective perceived peer (A associates K with B in the first session and with C in the second). Since the key derivation does not bind the key to specific identities, this results in identity mis-binding where the same key is associated with different peer identities by honest parties.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol lacks anti-replay mechanisms like nonces or session identifiers. An adversary can record messages from a valid session (e.g., step 2 or step 3) and replay them in a new session. Since the messages depend only on ephemeral values (x, y) that could be reused, the recipient (A or B) cannot distinguish the replayed message from a fresh one. For example, if x and y are reused, the symmetric key K derived from kdf(g^(xy), "STS") remains the same. Replaying step 3's message (encrypted with K) would allow B to decrypt and verify the signature (using A's public key), accepting the replayed message as valid in a new session. This violates the requirement that each message is accepted at most once by a recipient.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+If the protocol does not enforce fresh randomness for nonces or ephemeral keys, an honest initiator might reuse a nonce (e.g., due to a flawed RNG) in two distinct sessions. If the responder also reuses its nonce or ephemeral key (even unintentionally), the shared secret derived from ephemeral keys could repeat. If traffic keys are computed without including these nonces, both sessions would generate the same traffic key, enabling session merging. These are distinct sessions as they occur at different times or with different intents, despite parameter reuse.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning:
+Output not in expected format: 'To determine if the Protocol SIGNED_DIFFIE_HELLMAN satisfies Channel Binding, we analyze the binding between session keys and the protocol\'s session-specific data.\n\n### Key Observations:\n1. **Diffie-Hellman Exchange**: \n   - Step 1: A sends its ephemeral public value \\( Px = g^x \\) to B.\n   - Step 2: B sends its ephemeral public value \\( Py = g^y \\) to A, along with a symmetrically encrypted payload.\n   - The shared Diffie-Hellman secret is \\( g^{xy} \\), derived from A\'s \\( x \\) and B\'s \\( y \\).\n\n2. **Key Derivation**:\n   - The session key \\( K \\) (ChannelKeys \\( K(A,B) \\) and \\( K(B,A) \\)) is derived using \\( kdf(g^{xy}, "STS") \\). This key is explicitly tied to the session-specific ephemeral values \\( x \\) and \\( \\( y \\), which are exchanged in the current channel.\n\n3. **Authentication via Signatures**:\n   - Step 2: B signs \\( \\text{hash}(Py \\cdot Px) \\) with its secret key \\( sk(B) \\), then encrypts the signature with \\( K \\). A decrypts using \\( K \\), verifies the signature with B\'s public key, and confirms B\'s authenticity and the integrity of \\( Py \\) and \\( Px \\).\n   - Step 3: A signs \\( \\text{hash}(Px \\cdot Py) \\) with its secret key \\( sk(A) \\), encrypts the signature with \\( K \\), and sends it to B. B decrypts using \\( K \\), verifies A\'s signature, and confirms A\'s authenticity and the integrity of \\( Px \\) and \\( Py \\).\n\n4. **Session-Specific Binding**:\n   - The hash \\( \\text{hash}(Py \\cdot Px) \\) (or \\( \\text{hash}(Px \\cdot Py) \\)) is computed over the ephemeral public values \\( Px \\) and \\( Py \\), which are unique to each session. \n   - The session key \\( K \\) is derived from the shared secret \\( g^{xy} \\), directly dependent on \\( Px \\) and \\( Py \\). Thus, \\( K \\) is bound to the specific public values exchanged in the current channel.\n\n### Conclusion:\nThe protocol binds session keys to the ephemeral public values (\\( Px \\) and \\( Py \\)) exchanged in the channel. Authentication (via signatures) is also tied to these session-specific values. An attacker cannot reuse session keys or forge authentication data across different channels without knowing the current session\'s ephemeral secrets (\\( x \\) and \\( y \\)), which are not known in advance. \n\n**Answer:** Yes, the protocol satisfies Channel Binding.'
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning:
+The protocol's network traffic does not include static identities (A, B) or static keys (sk(A), sk(B), pk(A), pk(B)) in plaintext, encrypted form, or implicitly. The messages consist of group elements (g^x, g^y) and encrypted data derived from session keys and private keys, but no identities or static keys are exposed. An adversary cannot infer participating identities from the traffic under the given model.

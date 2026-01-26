@@ -1,0 +1,100 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol DIFFIE_HELLMAN:
+
+Declarations:
+    g/0;
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number x,y,n;
+
+Knowledge:
+    A : B,A, g();
+    B : A, B, g();
+
+Public:
+    B,A, g();
+
+Private:
+
+Actions:
+    [dh_1] A -> B (x) : g()^x;
+    [dh_2] B -> A (y) : g()^y;
+    [dh_3] A -> B (n) : senc{ n }((g()^x)^y));
+
+Goals:
+   ((g()^x)^y)) secret between A,B;
+    A -> B :((g()^x)^y));
+
+ChannelKeys:
+    K(A,B): ((g()^x)^y));
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both sides compute the same Diffie–Hellman shared secret \(K=(g^x)^y=(g^y)^x=g^{xy}\). If the run completes without message modification, A receives \(g^y\) and B receives \(g^x\) as sent, so the derived transport key \(K(A,B)\) is identical for A and B.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic key is \(K(A,B)=((g^x)^y)=g^{xy}\). The transport message is \([dh\_3]\) \(A \to B:\ \text{senc}\{n\}(g^{xy})\), where \(n\) is private data. Under a Dolev–Yao active attacker, the attacker can act as B to A and as A to B: send \(g^z\) to A in place of \(g^y\) and send \(g^w\) to B in place of \(g^x\). Then A encrypts under \(g^{xz}\) while B derives \(g^{wy}\); the attacker knows \(z\) (resp. \(w\)) and can compute the corresponding shared key with A (resp. B) and decrypt the observed \(\text{senc}\{n\}\). Thus transport-secrecy for Data/private terms does not hold without authentication of the DH shares.
+
+---3: Forward Secrecy ---
+Result: yes
+Reasoning:
+Because the only key protecting the application data is the ephemeral Diffie–Hellman session key \(K=(g^x)^y=g^{xy}\), derived from fresh exponents \(x,y\) that are not long‑term/static keys. An active Dolev–Yao adversary can record \(g^x\), \(g^y\), and the ciphertext \( \text{senc}\{n\}(g^{xy})\), and may later learn all static private keys/PSKs—however this protocol uses no static/PSK secret to derive \(K\). Under ideal DH in the symbolic model, learning long‑term keys after the session does not reveal \(x\) or \(y\) and thus does not allow reconstructing \(g^{xy}\) to decrypt past traffic.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol has no authentication: an active Dolev–Yao attacker can mount a man-in-the-middle by sending its own \(g^z\) to each side in place of \(g^x\) and \(g^y\), establishing keys \(g^{xz}\) with A and \(g^{yz}\) with B. Then the attacker can decrypt/re-encrypt the final \(senc\{n\}(g^{xy})\) under its respective keys, so A can complete “with B” while B did not participate in that same handshake as A’s peer, and accepted plaintexts are not guaranteed to be intentionally sent by the claimed host.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+The protocol is unauthenticated plain Diffie–Hellman: there are no signatures/MACs binding the DH shares to identities. A Dolev–Yao active attacker can intercept `A->B: g^x` and `B->A: g^y`, replace them with attacker-chosen shares, and establish separate keys with A and with B (MITM), then send `senc{n}(K_attacker,B)` to B that B will accept as coming from A (and likewise to A as coming from B). This already enables impersonation without any key compromise, so it is not KCI-resistant.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The session key is computed as \(K=(g^x)^y=g^{xy}\) using only the ephemeral exponents \(x\) and \(y\); no identities/roles/nonces are cryptographically bound to the key. An active adversary can mount an unknown-key share by relaying DH shares: A initiates intended for E (adversary) but E forwards to B, and forwards B’s reply back to A, so both A and B derive the same \(g^{xy}\) while A associates it with E and B associates it with A.
+
+Concrete trace:
+1) A → E: \(g^x\) (A thinks peer=E)  
+2) E → B: \(g^x\) (B thinks peer=A)  
+3) B → E: \(g^y\)  
+4) E → A: \(g^y\) (A thinks it came from E)  
+5) A → E: \(\text{senc}\{n\}(g^{xy})\)  
+6) E → B: \(\text{senc}\{n\}(g^{xy})\)
+
+Both accept since the ciphertext decrypts under the computed DH key; identities are never authenticated/bound, so A’s peer≠B’s peer view (A: E, B: A).
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+A can accept a replayed `dh_2` message: an adversary can record `g()^y` from an old run and later resend it to A after A sends a fresh `g()^x`. Since there is no nonce/session identifier/authentication binding `g()^y` to the current session, A will compute a key `(g()^y)^x` and proceed, effectively accepting the replay as valid for a new session.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+A can be forced to run two distinct initiator sessions with the same traffic key and same transcript: the initiator has no explicit session identifier and its ephemeral exponent x is not declared fresh per session (x is just a Number parameter), so it may be reused across runs. If A reuses the same x in two logical sessions, an active adversary can replay the same responder message g()^y to A in both sessions (or block B and inject/replay an old g()^y). Then both sessions compute the same key K = (g()^x)^y and produce the same final message senc{n}(K) (up to n), yielding two different initiator sessions (distinct local runs) that share the same traffic key and (for dh_1, dh_2) the same handshake transcript. This violates the “at most one honest initiator session per traffic key / transcript” requirement (session merging due to replay + lack of guaranteed fresh x / session binding).
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+An active Dolev–Yao adversary can mount an unknown key-share / identity-misbinding attack because the DH exchange has no authentication or identity binding: the transcript can be made consistent while A and B end up with different peer views (each thinks the key is with the other, while the adversary is actually the peer in one/both sessions by relaying/replacing \(g^x, g^y\)). Thus “same final transcript ⇒ same peer identities/roles/state” does not hold, so Channel Binding fails.
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning: (not provided)

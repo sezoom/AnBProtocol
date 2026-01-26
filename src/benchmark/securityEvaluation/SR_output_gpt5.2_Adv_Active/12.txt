@@ -1,0 +1,100 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol Twelve:
+
+Declarations:
+    senc/2;
+    h/1;
+
+Types:
+    Agent A,B,C;
+    Number N1,N2;
+    Symmetric_key Ka,Kb,Kf;
+    Function h;
+
+Knowledge:
+    A: A, B, C, Ka;
+    B: A, B, C, Kb;
+    C: A, B, Ka, Kb;
+
+Public:
+
+Private:
+    Ka, Kb;
+
+Actions:
+    [m1] A -> C : A . B;
+    [m2] C -> A (Kf): senc{Kf}Ka . senc{Kf}Kb ;
+    [m3] A -> B : senc{Kf}Kb;
+    [m4] B -> A (N2): senc{N2}Kf;
+    [m5] A -> B (N1): senc{N1}Kf;
+    [m6] B -> A : senc{h(N1)}Kf;
+
+Goals:
+    A ->* C : (Kf);
+    B ->* C : (Kf);
+    A ->* B : (Kf, N1);
+    N2 secret between A,B;
+    N1 secret between A,B;
+    kf secret between A,B,C;
+
+ChannelKeys:
+    K(A,B) : Kf;
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+C chooses a single fresh session key Kf and sends it to A encrypted under Ka and to B encrypted under Kb (A forwards B’s ciphertext unchanged). With no message modification and honest parties, A decrypts the Ka-encrypted part to get Kf and B decrypts the Kb-encrypted part to get the same Kf, so both sides use the same transport key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+K(A,B)=Kf is the traffic key. The only message sent over channel (A,B) that is of type Data/private is at least the nonce transports [m4] `senc{N2}Kf`, [m5] `senc{N1}Kf`, and [m6] `senc{h(N1)}Kf` (and [m3] also carries `senc{Kf}Kb` over A→B). Transport‑Secrecy fails because the attacker can learn Kf: in [m2] C→A sends `senc{Kf}Ka . senc{Kf}Kb`. Since A is honest but the network is under Dolev–Yao control, the attacker can intercept `senc{Kf}Ka` and later corrupt/learn Ka (allowed “after the fact”), decrypt it to obtain Kf, and then decrypt previously recorded traffic on channel (A,B), revealing N1/N2 (private Data) despite not initially knowing Kf.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+Kf is transported under long‑term symmetric keys Ka and Kb in message [m2] (`senc{Kf}Ka` and `senc{Kf}Kb`) and then forwarded to B in [m3]. Under the stated forward‑secrecy corruption (after the session the adversary learns all static private keys and any PSKs, i.e., Ka and Kb), the adversary can decrypt the recorded [m2] (or [m3] with Kb) to recover Kf, and then use Kf to decrypt the recorded application-data ciphertexts [m4]–[m6] (thus recovering N1, N2, and h(N1)). Therefore previously recorded session data is not protected after long‑term key compromise, so Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+C can be impersonated to A: the adversary sends in [m2] arbitrary ciphertexts `senc{Kf}Ka . senc{Kf}Kb` without knowing `Ka`/`Kb` (encryption doesn’t require the key in Dolev–Yao), so A accepts a chosen `Kf` without C participating. Then the adversary forwards `senc{Kf}Kb` to B and can relay [m4]–[m6] between A and B (knowing `Kf`), so an honest A can complete the handshake “with B” even though B may be talking to the adversary, and A can accept plaintexts “from B” that the adversary forges on the channel.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+C can be KCI-attacked: if the adversary compromises C’s long-term key Ka (or Kb), they can impersonate the other peer to C in [m1]/[m2]. Concretely, knowing Ka lets the adversary decrypt `senc{Kf}Ka` from [m2] to learn `Kf`, then send to C a valid pair `senc{Kf'}Ka . senc{Kf'}Kb` (re-encrypting under Ka and forwarding the second component) so that C accepts `Kf'` as a fresh session key “from A/B”, even though no honest A/B established it. This violates resistance to KCI (impersonation to the compromised recipient).
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+C chooses the session key **Kf** and sends it to A encrypted under **Ka** and to B encrypted under **Kb**, but **Kf is not cryptographically bound to the intended peer identities/roles** (A,B) nor to any session-specific data (nonces). An active attacker can run two sessions with C so that **A receives a Kf meant for some B′** while still believing it is for B (since m2 contains no identities), and then forward `senc{Kf}Kb` to B so B accepts the same Kf with peer A. Thus two honest parties can end up sharing the same traffic key while at least one misbinds which peer C intended it for (unknown key-share / identity mis-binding possible).
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+[m2] is replayable: an attacker who records `C -> A : senc{Kf}Ka . senc{Kf}Kb` can later replay it to A. Since there is no nonce/session identifier tied to `A.B` or freshness check, A will accept the replayed (old) `Kf` as valid for a new run and proceed (sending `[m3]` etc.), violating “accepted at most once” for that recipient.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+Kf is not freshly generated/bound to a unique session: C sends the same Kf encrypted under long‑term keys Ka and Kb, and A/B never contribute randomness to the key derivation (traffic key K(A,B)=Kf). Thus an active adversary can replay C→A message [m2] from a prior run so A starts a new initiator session using the same Kf (same traffic key) and then replay the old A→B [m3] to make B start a new responder session with the same Kf. These are logically distinct sessions (different local session starts; potentially different N1,N2 values in later steps) but they end with the identical traffic key Kf, violating session uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+C is not authenticated to A or B: an active adversary can alter **m1** (A.B) to make C issue a fresh \(Kf\) for a different intended peer pair while A still accepts it, then forward **m3–m6** unchanged to B. This yields sessions with the same final transcript on A/B but different peer-identity/role views (misbinding of \(Kf\) to identities), so channel binding is not guaranteed.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+A and B’s static identities are sent in the clear in message [m1] (`A -> C : A . B`), so a passive observer of a single session can directly learn which long-term identities are participating, violating identity hiding.

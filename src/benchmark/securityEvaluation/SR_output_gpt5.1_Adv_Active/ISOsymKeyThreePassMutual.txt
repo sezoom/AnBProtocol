@@ -1,0 +1,94 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol ISO_threepass_mutual_symm:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number NA,NB;
+    Data Text2,Text4,tagITMS1,tagITMS2,tagITMS3;
+
+Knowledge:
+    A: A, B, kAB;
+    B: B, A, kAB;
+
+Public:
+    A,B;
+Private:
+    kAB;
+Actions:
+    [m1] B -> A (NB) : tagITMS1 . NB;
+    [m2] A -> B (NA) : senc{ tagITMS3 . NA . NB . B . Text2 }kAB;
+    [m3] B -> A      : senc{ tagITMS2 . NB . NA . Text4 }kAB;
+
+Goals:
+    B ->* A : Text2;
+    A ->* B : Text4;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol uses a single pre-shared symmetric key kAB for both directions, and both parties derive no new key material but instead use kAB directly for encrypting/decrypting the transport data (Text2, Text4). Since kAB is initially shared and not modified, and all handshake messages are unaltered, both honest A and B necessarily use the same key kAB on both sides, ensuring correctness under the stated notion.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+The only traffic key is kAB (declared private and initially unknown to the attacker). All transport messages carrying potentially secret data (Text2 in m2 and Text4 in m3) are protected by symmetric encryption under kAB, and the attacker never learns kAB in the protocol. Under the Dolev–Yao model with ideal cryptography, the attacker cannot decrypt these ciphertexts, so Transport-Secrecy holds.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+All application data (Text2 and Text4) is always encrypted directly under the long‑term symmetric key kAB, and there are no ephemeral session keys derived per run. Under the given adversary model, after the session ends the adversary learns kAB and has recorded all ciphertexts; they can then decrypt m2 and m3 and recover Text2 and Text4. Therefore, the protocol does not provide Forward Secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Condition (1) (mutual authentication of the handshake) does not hold.  
+Reason: All encryption is done with the long‑term shared key kAB, which both A and B (and any party that later learns kAB) can use symmetrically. The protocol does not bind an explicit “initiator” or “responder” role to identities in a way that prevents an attacker, who has recorded past traffic and later obtained kAB, from forging or replaying a full transcript so that an honest A thinks it talked to B when B did not actually participate in that run.
+
+no  
+Condition (2) (source authentication of channel data) does not hold.  
+Reason: Messages m2 and m3 are only protected by symmetric encryption with kAB and do not include any freshness or channel/session identifiers beyond NA, NB (which can be replayed once known). An attacker who later learns kAB can take any previously recorded ciphertext or construct new valid ciphertexts and send them to A or B, who will accept the decrypted plaintext as coming from the peer. Thus, A can accept Text4 or B can accept Text2 that were not intentionally sent by the claimed peer on that channel in that run.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the adversary compromises B’s long‑term symmetric key kAB, then they can construct valid ciphertexts under kAB and send them to B that appear to come from A. Since B accepts messages based only on kAB, B cannot distinguish adversarially forged messages from those sent by A. Thus, the attacker can impersonate A to the compromised recipient B, violating KCI resistance.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+No identity information for A is cryptographically bound to the session key or to the messages. Both encrypted messages use only kAB and nonces/flags, but the protocol never includes A’s identity (or its role) in the encrypted payload. Thus, an active adversary can replay or redirect NB and the encrypted messages between different peers that share the same kAB, causing two honest parties to derive and accept the same traffic key while each believes it is talking to a different partner, enabling an unknown key-share / identity mis-binding attack.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The nonces (NA, NB) do not uniquely bind messages to a specific session or prevent reuse in the model: the same NB can be chosen again by B in a later run, and the old ciphertexts (containing NA, NB, Text2, Text4) can then be replayed by the adversary. Since there is no session identifier or explicit freshness check beyond the reused nonces, B or A can accept an old recorded message as valid in a new session, so resistance against replay is not guaranteed.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol uses only the long‑term symmetric key kAB to encrypt application data; no fresh session‑specific traffic key is derived from the nonces or other session parameters. Thus, all distinct sessions between A and B necessarily share the same traffic key (kAB), violating the requirement that each traffic key correspond to at most one initiator and one responder session.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+Both parties can complete with the same final session transcript (same NB, same ciphertexts) even if they internally associate different peer identities or roles, since the encrypted messages do not include both parties’ identities and roles in a way that uniquely binds the session to them. Therefore, identical transcripts do not guarantee a shared, consistent view of the session state, so channel binding is not satisfied.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+B’s identity appears in plaintext in message m2 as part of the ciphertext payload structure (`... NA . NB . B . Text2 ...`) which is encrypted only under the static long-term symmetric key `kAB`. An eavesdropper who later learns `kAB` can decrypt prior sessions and directly learn which long-term identity B (and thus A, via kAB) participated, so identity hiding against an adversary that corrupts keys after the fact is not satisfied.

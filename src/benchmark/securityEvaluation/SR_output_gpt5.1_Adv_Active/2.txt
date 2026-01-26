@@ -1,0 +1,128 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 0
+Goals violated (no)    : 10
+Success rate           : 0.0% yes / 100.0% no
+========================================
+
+Protocol two:
+
+Declarations:
+    xor/2;
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number N;
+    Data M;
+    Symmetric_key Ks;
+    Function xor;
+
+Knowledge:
+    A : A, B, Ks;
+    B : A, B, Ks;
+
+
+Public:
+    A, B;
+Private:
+    ks;
+
+Actions:
+    [m1] A -> B (N) : N;
+    [m2] B -> A     : xor(N, Ks);
+    [m3] A -> B (M) : senc{xor(M, N)}Ks;
+
+Goals:
+    M secret between A,B;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+The protocol does not ensure that both parties derive the same effective transport key for M in a way that guarantees correctness. The responder never learns N or M, only receives `senc{xor(M, N)}Ks`, so it cannot recover M or verify agreement on the keying material. Thus, there is no guarantee that an honest initiator and responder end with matching usable keys for the transport data.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic key is Ks. Message [m3] sends M encrypted as senc{xor(M,N)}Ks, but M also appears in cleartext on the channel as the annotated transport message (M) in [m3]. Since the adversary fully controls the network, they directly read M from [m3] without needing Ks. Thus M is not secret between A and B, so Transport-Secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not have forward secrecy, because the same long‑term symmetric key `Ks` is used directly to protect all session data, and there is no ephemeral key agreement or key update. Under the given model, after the session ends the adversary later learns `Ks` and can then:  
+1. Use `xor(N, Ks)` from message 2 to recover `N`.  
+2. Use `senc{xor(M, N)}Ks` from message 3, decrypt with `Ks`, XOR with `N`, and reconstruct `M`.  
+Thus, previously recorded application data can be decrypted once the long‑term key is compromised, violating forward secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Adversary can impersonate B to A: after seeing m1 (N), it can send xor(N,Ks) to A (it knows Ks), so A completes handshake “with B” while only interacting with the adversary.
+
+no  
+Adversary can impersonate A to B on the channel: after learning M (e.g., via prior compromise), it can send m3 as senc{xor(M,N)}Ks to B using Ks, so B accepts a message “from A” that was actually crafted by the adversary.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+B’s long-term key Ks is used both to derive the response in m2 and to decrypt application data in m3, but A is never authenticated. If Ks is compromised (recipient B’s key), the attacker can impersonate any honest A to B: it can pick any N, compute xor(N,Ks) for m2, and then produce valid ciphertexts senc{xor(M,N)}Ks for arbitrary M. B will accept these as coming from A, so the protocol is not KCI-secure.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is not resistant to identity mis‑binding / unknown key‑share attacks.
+
+A and B share a fixed symmetric key Ks and derive the session traffic key Kt implicitly from (N,Ks) via xor(N,Ks). Identities (A,B) never appear in the key derivation or are authenticated in the encrypted data; only N and Ks are used.
+
+An active adversary can run two parallel sessions with A and B:
+
+1. A → Adv: N₁             (adversary plays “B” to A)
+2. Adv → B: N₁             (adversary plays “A” to B)
+
+3. B → Adv: xor(N₁,Ks)     (B thinks it talks to A)
+4. Adv → A: xor(N₁,Ks)     (replayed)  
+
+Both A and B now compute the same xor(N₁,Ks), accept, and believe they share this traffic key with their respective peers. However, since the protocol never binds the peer identity into the key or into any authenticated field, the adversary can orchestrate runs so that:
+
+- A believes the key is shared with “B”,
+- B believes the key is shared with some other identity (e.g., “A’” or any role the attacker claims),
+
+while the actual traffic key (xor(N₁,Ks)) is the same. There is no cryptographic binding between key material and peer identity, enabling unknown key‑share / identity mis‑binding attacks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+An attacker can replay m3 = senc{xor(M, N)}Ks from an old run when the same N is used again (or when B does not check N’s freshness or link it to a unique session). Since B accepts any correctly keyed ciphertext and N is sent in clear and can be repeated, B will accept the old M again as if it were fresh, violating replay resistance.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The nonce N is the only session-specific parameter and is sent in the clear and *not bound to any party identity or transcript fields beyond its value*. If A ever reuses the same nonce value N in two different initiator sessions with B (e.g., due to poor randomness, reboot with reused RNG state, or intentional reuse), then:
+
+- Both sessions have:
+  - The same N in [m1].
+  - The same xor(N, Ks) in [m2] (since Ks is long-term and fixed).
+  - The same traffic key Ks used in [m3] to encrypt data (there is no derived session key; encryption key is the global Ks).
+- The handshake transcript for the two runs is bitwise identical: (N, xor(N, Ks), senc{xor(M, N)}Ks), differing only in the local “session instance” at A.
+
+Thus two logically distinct initiator sessions (different local instances on A’s side) can share both:
+- the same “traffic key” (always Ks, independent of N), and
+- the same handshake transcript,
+
+violating Session Uniqueness and enabling session merging/duplication.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+Different sessions can share the same final transcript even when peers and roles differ: an active adversary controlling the network can replay a value N from one run into another, reuse the fixed key Ks, and cause A and B (or A and the adversary impersonating B) to derive the same traffic keys and final ciphertext while their actual views of who they are talking to (peer identity/role) are not consistently bound to that transcript.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+A and B are public constants and there is only a single symmetric key Ks shared between them; all messages (N, xor(N,Ks), senc{xor(M,N)}Ks) are either plaintext or encrypted with this fixed shared key. An observer who sees this traffic can trivially link all sessions using Ks to the same static A–B pair, so long-term identities are not hidden.

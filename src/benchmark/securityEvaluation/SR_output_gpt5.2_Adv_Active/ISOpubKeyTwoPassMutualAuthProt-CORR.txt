@@ -1,0 +1,107 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol ISO_twopass_mutual_CORR:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B,S;
+    Number NA,NB;
+    Data    Text1,Text2,tagisopubkeytwopmauth1,tagisopubkeytwopmauth2;
+    Mapping pk,sk
+
+Knowledge:
+    A: A, B, pk(A), sk(A), pk(S), tag;
+    B: A,B, pk(B), sk(B), pk(S), tag;
+    S: A,B, pk(S),sk(S);
+Public:
+    pk(A), pk(B), pk(S);
+
+Private:
+    sk(A), sk(B), sk(S);
+
+Actions:
+    [m1] A -> B (NA) :
+        aenc{ A . pk(A) }sk(S) .
+        aenc{ tagisopubkeytwopmauth1 . NA . B . Text1 . tag }sk(A);
+    [m2] B -> A (NB) :
+        aenc{ B . pk(B) }sk(S) .
+        aenc{ tagisopubkeytwopmauth2 . NB . A . Text2 }sk(B);
+
+Goals:
+    B ->* A : Text1;
+    A ->* B : Text2;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both parties derive their state (and any resulting transport key) solely from the same unmodified handshake transcript: each side receives the peer’s signed message carrying the peer identity, nonce, and peer public key, and verifies it (under the peer’s public key) plus the server-signed binding of identity↔public key (under pk(S)). With no message modification and both honest, A accepts B’s values and B accepts A’s values consistently, so any key computed from these agreed values will be identical on both sides.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The “transport messages” are **Text1** in `[m1]` and **Text2** in `[m2]` (both typed `Data`). The “traffic key” used to protect them is `sk(A)` for `[m1]` and `sk(B)` for `[m2)` (since both payloads are sent as `aenc{…}sk(A)` / `aenc{…}sk(B)`).  
+In the active Dolev–Yao model with **post-compromise** (“corrupt keys after the fact”), the attacker can record `[m1]`/`[m2]` and later learn `sk(A)` or `sk(B)`; then they can decrypt the corresponding `aenc` term and recover **Text1** or **Text2**. Therefore Transport‑Secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The only protection on `Text1`/`Text2` is `aenc{...}sk(A)` and `aenc{...}sk(B)`, i.e., encryption under long‑term static private keys (which the adversary learns after the session). With the recorded transcripts and the post‑session compromise of `sk(A)` and `sk(B)`, the adversary can decrypt the second ciphertext in each message and recover `Text1` and `Text2`. No ephemeral/session key unknown to the adversary is established, so past application data is not safe after key compromise.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+B’s response `[m2]` does not authenticate participation in the same handshake: it contains only `NB, A, Text2` (and B’s certificate), but no reference to A’s nonce `NA` or to message `[m1]`. Thus an active adversary can relay `[m1]` from A to B, obtain a valid `[m2]` from B, and forward it to A, making A complete “with B” even though B did not intentionally run the session with A (unknown key-share / session-mixup). Consequently, A may accept a plaintext `Text2` “from B” without B intentionally sending it to A on that channel.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+The protocol is **not KCI-secure**: if the attacker compromises **sk(A)**, they can impersonate **B to A** by sending message **m2** themselves, since m2’s authentication to A relies only on the signature/encryption under **sk(B)**. But in this model `aenc{…}sk(B)` is an asymmetric encryption constructor; it can be created with the **public** key `pk(B)` (which is public), so the attacker can form `aenc{tagisopubkeytwopmauth2.NB.A.Text2}sk(B)` without knowing `sk(B)`. Because A does not verify any value in m2 that is bound to B via a secret unknown to the attacker, A can accept `Text2` “from B” even though it was injected by the attacker after learning only **A’s** long-term key.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol has no session/traffic key derivation at all (no DH, no KDF, no key confirmation); it only transmits signed/encrypted payloads. Therefore there is no “same traffic key” to mis-bind to different peer identities, so resistance to UKS/identity mis-binding for a derived session key is not achieved/meaningful in this protocol model.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+B’s acceptance of `[m1]` does not depend on any freshness evidence tied to B (no `NB`, timestamp, or session identifier echoed), and there is no stated replay cache/duplicate-detection on `NA`. Under Dolev–Yao, an attacker can record a previously valid `[m1]` from A to B and later replay it; the signature under `sk(A)` still verifies, so B can accept it again in a new run as valid. Similarly, `[m2]` can be replayed to A since it also lacks linkage to a prior challenge from A.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol has no key-derivation step at all (no “traffic key” computed from fresh session parameters), so session uniqueness for traffic keys cannot be ensured: multiple distinct sessions necessarily “end with” the same (nonexistent / constant) traffic key.
+
+Concrete session-duplication / transcript-sharing scenario (replay):
+- Run 1: Honest A initiates to B with fresh NA, sends m1:
+  - C1 = aenc{A.pk(A)}sk(S) and C2 = aenc{tag1.NA.B.Text1.tag}sk(A)
+- The Dolev–Yao adversary records m1 and later replays the exact same m1 again to B.
+- B (honest) will accept it again as a new run because there is no responder-side freshness check tied to NA (no NB included in m1, no stateful replay protection specified, and no session identifier binding).
+Result:
+- Two distinct responder sessions at B have the same handshake transcript (identical m1 content) and hence are “merged/duplicated” from the protocol’s perspective.
+- Similarly, replaying m2 to A can create duplicated initiator-side sessions with identical transcript.
+
+Therefore the protocol is vulnerable to session merging/duplication and does not satisfy Session Uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The transcript is not injectively bound to a unique session view because neither message includes (and authenticates) both parties’ contributions (NA and NB) and both role/identity bindings together. An active Dolev–Yao adversary can replay or interleave independent runs so that two sessions end up with the same final transcript while A and B associate it to different peer/session state (e.g., reuse of m1 or m2 across runs), and there is no key-derivation/binding material at all, so “same transcript ⇒ same derived session/traffic keys” cannot be ensured.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Identities/static public keys are explicitly sent on the wire in both messages: `aenc{ A . pk(A) }sk(S)` and `aenc{ B . pk(B) }sk(S)` expose the parties’ identities and static public keys (as ciphertext structure/“certificate” contents) to any eavesdropper, so an adversary observing a single session can infer which long-term identities/keys are participating.

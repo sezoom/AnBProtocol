@@ -1,0 +1,143 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 4
+Goals violated (no)    : 6
+Success rate           : 40.0% yes / 60.0% no
+========================================
+
+Protocol SIGNED_DIFFIE_HELLMAN:
+Declarations:
+    aenc/2;
+    senc/2;
+    hash/1;
+    g/0;
+    kdf/2;
+
+Types:
+    Agent A,B;
+    Number x,y,RA,RB;
+    Function hash,kdf;
+    Mapping pk,sk;
+
+Knowledge:
+    A : A, B, pk(A), sk(A), pk(B);
+    B : A, B, pk(B), sk(B), pk(A);
+Public:
+   A,B, pk(A), pk(B), g();
+
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [step1] A -> B (x) :
+        g()^x;
+
+    [step2] B -> A (y) :
+        g()^y .
+        senc{ aenc{ hash(g()^y . g()^x) }sk(B) }kdf( (g()^x)^y , "STS" );
+
+    [step3] A -> B () :
+        senc{ aenc{ hash(g()^x . g()^y) }sk(A) }kdf( (g()^y)^x , "STS" );
+
+Goals:
+    B -> A : hash(g()^x . g()^y);
+    A -> B : hash(g()^x . g()^y);
+
+    DHkey secret between A,B;
+
+ChannelKeys:
+    K(A,B): kdf( (g()^x)^y , "STS" );
+    K(B,A): kdf( (g()^x)^y , "STS" );
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol is symmetric: both parties derive the channel key from the same Diffie–Hellman shared secret and label,  
+K(A,B) = K(B,A) = kdf((g()^x)^y, "STS"), and the exponents commute ((g()^x)^y = (g()^y)^x).  
+Thus, if an honest initiator and responder complete the handshake without message modification, they necessarily compute and use the same transport data key on both sides.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+The only traffic key declared is K(A,B) = K(B,A) = kdf((g()^x)^y, "STS"), which is the same Diffie–Hellman–derived key used in the protocol’s symmetric encryptions in step2 and step3.
+
+Every message that could carry Data or private terms over the channel—namely:
+- senc{ aenc{ hash(g()^y . g()^x) }sk(B) }kdf((g()^x)^y, "STS")
+- senc{ aenc{ hash(g()^x . g()^y) }sk(A) }kdf((g()^y)^x, "STS")
+is protected under this traffic key.
+
+Under the Dolev–Yao model, the adversary:
+- does not initially know x or y;
+- therefore cannot compute (g()^x)^y and so cannot derive kdf((g()^x)^y, "STS");
+- cannot break aenc/senc or hash/kdf.
+
+Thus, in all runs where both endpoints are honest and the attacker does not initially know the traffic key, the attacker cannot learn the protected hashes or any other private term inside those encryptions. Therefore, Transport-Secrecy holds.
+
+---3: Forward Secrecy ---
+Result: yes
+Reasoning:
+Forward secrecy holds.
+
+After the session, all session keys (K(A,B)/K(B,A)) are deleted. The adversary then learns static private keys sk(A) and sk(B), and can therefore:
+
+- Decrypt the outer symmetric encryptions (senc) using K(A,B)/K(B,A)? No, because those session keys are derived from the Diffie–Hellman secret and are not stored; learning sk(A), sk(B) does not reveal kdf((g^x)^y, "STS").
+- Decrypt or forge the inner signatures (aenc with sk(A)/sk(B)) if they had the session keys? Yes, but they do not have the session keys.
+- Recompute the DH shared secret (g^x)^y from recorded traffic and static keys? No, because the exponents x and y are ephemeral and never revealed, and ideal DH cannot be inverted.
+
+Thus, even with all long‑term keys (sk(A), sk(B)) revealed after the fact, the attacker cannot reconstruct kdf((g^x)^y, "STS") or the session’s application data, which is protected under that key.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+1: no  
+2: yes  
+
+justification:  
+Condition (1) fails because the protocol does not bind the peer’s identity (A or B, or their public keys) into the signed or hashed values. The signatures are over `hash(g^y . g^x)` and `hash(g^x . g^y)` only, with no identity fields. A Dolev–Yao adversary who can redirect messages and replay public keys can construct a run where an honest initiator A completes a handshake believing it is talking to X, even though X did not participate in that specific run as the peer, because the same DH values and signatures could be reused in a different “naming context” (misbinding/identity misbinding attack).  
+
+Condition (2) holds under the given model: once the channel key `kdf((g^x)^y,"STS")` is established, any accepted ciphertext `senc{…}K` must have been produced by an agent who knows that key. Under ideal cryptography and the specified key secrecy goal, only the intended peer can know this key, so any plaintext that an honest host A accepts as “from B on that channel” must have been intentionally sent by B for that channel.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: yes
+Reasoning: (not provided)
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+Traffic keys are `kdf((g()^x)^y, "STS")`, which depend only on the DH exponents `x,y` and a fixed label, but not on the peer’s identity or static key.
+
+The signatures in steps 2 and 3 cover only `hash(g()^y . g()^x)` and `hash(g()^x . g()^y)`; they do *not* bind the peer identity or certificate into what is signed. Under a Dolev–Yao adversary that can reorder and redirect messages, this enables an Unknown Key-Share / identity mis-binding attack:
+
+- A honest U runs as “A” with ephemeral x, thinking it talks to X.
+- A honest V runs as “B” with ephemeral y, thinking it talks to Y.
+- The attacker arranges that both sessions use the same `g()^x` and `g()^y` values and forwards the signed hashes between them, but tags and routes the flows so that:
+  - U verifies `aenc{hash(g()^x . g()^y)}sk(A)` and concludes the peer is X.
+  - V verifies `aenc{hash(g()^y . g()^x)}sk(B)` and concludes the peer is Y.
+- Since the signatures are valid and the DH shared secret matches, both U and V accept and derive the *same* `kdf((g()^x)^y,"STS")` key, yet their bound peer identities differ (`X ≠ V` or `Y ≠ U`).
+
+Because the protocol never includes peer identities (or roles) inside the signed material or the KDF inputs, it is not resistant to identity mis-binding / UKS attacks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol lacks any explicit freshness mechanism (nonces, timestamps, or session identifiers) bound into the signed and MACed data. The signed terms are just `hash(g()^x . g()^y)` (or swapped order), which depend only on the Diffie–Hellman shares. Since there is no additional per-session value, an adversary who records an entire completed run (same `x,y`) can later replay the messages to the peer, who will recompute the same DH key and accept the replayed messages as a fresh session.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol reuses only the unordered DH pair {x,y} and a fixed label "STS" inside kdf((g^x)^y,"STS") and in the signatures/mac inputs. If an honest party repeats an ephemeral exponent (e.g., A reuses x across runs, or B reuses y), then two logically distinct sessions with different peers or different partner exponents can still produce the same DH shared secret (g^x)^y and hence the same traffic key under realistic group-structure conditions (e.g., small subgroup or non-prime-order group allowing collisions of exponents modulo the group order). Since nothing in the key derivation or transcripts incorporates unique session identifiers or long-term identities into the kdf input, distinct transcripts can map to the same DH shared secret and thus the same traffic key. Therefore the protocol does not guarantee Session Uniqueness and is vulnerable to session merging/duplication under key/ephemeral reuse and realistic group-collision scenarios.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+Mismatch in views can occur with the same final transcript: both parties’ traffic keys are KDF(g^xy,"STS") (so ChannelKeys are symmetric and identical), but the signed hashes bind only to the Diffie–Hellman values g^x, g^y, not to peer identities or roles. A Dolev–Yao adversary can replay/relabelling sessions so that two different pairs of principals (or different roles for the same principals) end with the same transcript and same keys, yet disagree on who the peer is or what role they play, violating channel binding’s requirement that identical transcripts imply identical peer identities and roles.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Signatures are created directly with the static signing keys sk(A) and sk(B) over values depending only on g^x and g^y and are then encrypted under the session key derived from (g^x)^y. An adversary that later corrupts A or B and learns sk(A) or sk(B) can use these keys to test which party produced the recorded signatures, thus linking past sessions to specific long‑term identities.

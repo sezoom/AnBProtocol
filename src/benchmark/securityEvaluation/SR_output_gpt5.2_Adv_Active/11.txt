@@ -1,0 +1,119 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol eleven:
+
+Declarations:
+    aenc/2;
+    senc/2;
+    h/1;
+    g/0;
+
+Types:
+    Agent A,B;
+    Number na,nb,N;
+    Function h;
+    Mapping pk
+
+Knowledge:
+    A : A, B, pk(A), sk(A), pk(B), g();
+    B : A, B, pk(A), pk(B), sk(B), g();
+
+
+Public:
+    pk(A), pk(B), g();
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [msg1] A -> B (na)        : aenc{ g()^na . A . pk(A) }sk(A) . pk(A).g()^na;
+    [msg2] B -> A (N, nb)     : aenc{ N . g()^nb . B . pk(B) }pk(A);
+    [msg3] A -> B             : senc{ h(N) }(g()^(nb*na));
+    [msg4] B -> A             : aenc{ g()^(na*nb) }sk(B);
+
+Goals:
+    B -> A : (A, B, g^na, g^nb, g^(na*nb), N);
+    A -> B : (A, B, g^na, g^nb, g^(na*nb), N);
+
+    N secret between A,B;
+    g^(nb*na) secret between A,B;
+    g^(na*nb) secret between A,B;
+
+ChannelKeys:
+    K(A,B) : g^(nb*na);
+    K(B,A) : g^(na*nb)
+end
+
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both sides derive the transport key from the same Diffie–Hellman value: A computes \(g^{nb\*na}\) from \(g^{nb}\) and \(na\), and B computes \(g^{na\*nb}\) from \(g^{na}\) and \(nb\); since exponentiation commutes, \(g^{na\*nb}=g^{nb\*na}\). With no message modification and honest parties, they therefore end up using the same key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic keys are the channel keys \(K(A,B)=g^{nb\*na}\) and \(K(B,A)=g^{na\*nb}\) (same DH shared secret). The transport message of type Data/private here is \(N\) (declared “N secret between A,B”) and it is sent in **[msg2]**: \(B \rightarrow A: \text{aenc}\{N \cdot g^{nb} \cdot B \cdot pk(B)\}_{pk(A)}\). Under the Dolev–Yao model the attacker can record [msg2] and later “corrupt keys after the fact”: learning \(sk(A)\) allows decrypting [msg2] to obtain \(N\), without ever needing the traffic key \(g^{na\*nb}\). Hence there exists a run where endpoints are honest, the attacker does not initially know the traffic key, yet the private transport data becomes known, so Transport‑Secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+Because message [msg1] sends `g()^na` in the clear (it is appended outside the `aenc{...}`), and after the session the adversary learns `sk(B)`. With `sk(B)` they can decrypt [msg2] (which is `aenc{ N . g()^nb . B . pk(B) }pk(A)`), recovering `g()^nb`. From the recorded `g()^na` and decrypted `g()^nb`, the adversary can compute the session key `g()^(na*nb)` and then decrypt [msg3] (`senc{ h(N) }(g()^(nb*na))`), revealing application data-derived secret `h(N)` (and thus breaking confidentiality of the session’s protected data).
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+B can be impersonated to A: msg2 is only encrypted under pk(A) (no signature/MAC), so an active attacker can choose \(N,nb\) and send \( \{N \cdot g^{nb} \cdot B \cdot pk(B)\}_{pk(A)} \) to A. A then sends msg3 under key \(g^{na\*nb}\) (which the attacker can compute using \(g^{na}\) leaked in msg1 and their chosen \(nb\)), so the attacker learns \(h(N)\) and can complete the run without B participating, yet A believes the peer is B. Also, msg4 is signed with sk(B) but does not bind \(N\) or identities, so it cannot prevent this unknown-key-share/impersonation.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+B is vulnerable to KCI if `sk(B)` is compromised: the attacker can impersonate A to B by choosing `na`, sending `[msg1]` as `aenc{g^na·A·pk(A)}_{sk(B)} · pk(A) · g^na` (encryption under B’s public key, so the attacker can form it), receive `[msg2]` from B (encrypted to `pk(A)` and not needed), then send `[msg3]` as `senc{h(N)}_{g^(na*nb)}` because the attacker learns `g^nb` from `[msg2]` once `sk(B)` is compromised and already knows `na`, hence can compute `g^(na*nb)`. B then accepts believing the peer is A.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The traffic key is `g^(na*nb)` (used in msg3 as `senc{h(N)}(g^(nb*na))`), which is computed solely from the DH exponents `na` (from A) and `nb` (from B). Identities/roles are **not** cryptographically bound into the key derivation, and B’s DH share `g()^nb` is never authenticated to A (msg2 is only encrypted to `pk(A)`), so an active attacker can cause two honest parties to compute the same DH key while disagreeing about who it is with.
+
+Concrete UKS-style trace (attacker M in the middle, two honest responders B and C; A is the initiator):
+
+1. `A -> M(B): aenc{ g^na . A . pk(A) }sk(A) . pk(A) . g^na`  (msg1 intended for B; M forwards to B and C)
+2. `M -> B: aenc{ g^na . A . pk(A) }sk(A) . pk(A) . g^na`  
+   `M -> C: aenc{ g^na . A . pk(A) }sk(A) . pk(A) . g^na`
+3. `B -> M(A): aenc{ N . g^nb . B . pk(B) }pk(A)`  (msg2)
+4. `M -> A: aenc{ N . g^nb . C . pk(C) }pk(A)`  (msg2’ with identity fields rewritten; possible because msg2 is not authenticated)
+5. `A` accepts peer as **C**, computes key `K = g^(na*nb)`, sends `A -> M(C): senc{ h(N) }K` (msg3)
+6. `M -> B: senc{ h(N) }K`  (forward unchanged)
+7. `B` accepts peer as **A**, computes the *same* key `K = g^(na*nb)`, since it used the same `nb` and saw `g^na` from A in msg1.
+
+Thus:
+- A completes and associates key `K` with peer **C**,
+- B completes and associates the same key `K` with peer **A**,
+- peers differ (`C ≠ B`), so this is an identity mis-binding/UKS attack.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+B’s final message `[msg4] = aenc{ g()^(na*nb) }sk(B)` is a signature-only term that does not include any session identifier, nonce (na/nb), or N binding it to the current run. An adversary can record a past valid `[msg4]` from B and later replay it to A; A can verify it with `pk(B)` and (since there is no freshness data inside) accept it again in a different session as if it were a valid current message.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol violates session uniqueness because the “traffic key” \(g^{na\*nb}\) depends only on the DH exponents \(na,nb\) and is not bound to a unique session identifier or transcript. Thus, if either party ever reuses its ephemeral exponent (e.g., A repeats the same \(na\) across two logically distinct initiator runs, or B repeats the same \(nb\) across two responder runs), then two different sessions produce the same traffic key with the same peer: \(g^{na\*nb}\) repeats. This yields two distinct sessions (different local session instances / possibly different \(N\) in msg2) sharing one traffic key, i.e., session merging. Additionally, msg4 is an encryption under \(sk(B)\) rather than a signature, so it does not provide proper authentication/binding and does not prevent replay of the same msg4 across sessions, enabling transcript reuse under key/nonce reuse.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+[msg1] is malformed: it “encrypts” under `sk(A)` (a private key), which in the Dolev–Yao model makes the payload publicly recoverable using `pk(A)` (which is public and even sent in the clear). Thus an active attacker can learn `g()^na` and then impersonate A to B in another session, replaying the same `msg1` transcript while choosing different `nb`/`N` later, causing sessions to share the same final transcript prefix but disagree on peer roles/state and derived traffic keys.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+[msg1] sends A and pk(A) in cleartext inside the signed plaintext and also appends pk(A) in the clear (“…}sk(A) . pk(A) . g()^na”), so a passive observer can directly learn A’s static identity/key; [msg2] sends B and pk(B) encrypted under pk(A), but identity hiding already fails from [msg1] (and [msg4] is signed by B, exposing B to anyone who can verify with pk(B)).

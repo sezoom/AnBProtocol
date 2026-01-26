@@ -1,0 +1,139 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol DenningSacco:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent 	      A, B, S;
+    Number 		  t;
+    Data payload;
+    Symmetric_key skAS, skBS,kAB;
+
+
+Knowledge:
+    A: A,B, S, skAS;
+    B: A, B,S, skBS;
+    S: S, A, B, skAS, skBS;
+
+Actions:
+    [m1] A -> S             : A.B;
+    [m2] S -> A (kAB, t)    : senc{B.kAB.t.senc{A.kAB.t}skBS}skAS;
+    [m3] A -> B             : senc{A.kAB.t}skBS;
+    [m4] B -> A (payload)	: senc{payload}kAB;
+
+Goals:
+    kAB secret between A,B;
+    B ->* A : payload
+
+ChannelKeys:
+    K(A,B): kAB;
+    K(B,A): kAB;
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Because S generates a single key kAB and includes the *same* kAB (and timestamp t) both in:
+- the part encrypted for A under skAS, and
+- the inner part encrypted for B under skBS.
+
+An honest A decrypts m2 with skAS, learns kAB,t, then forwards to B exactly the submessage senc{A.kAB.t}skBS without modification in m3. An honest B decrypts m3 with skBS and obtains the same (A,kAB,t) that S created. Since there is no message modification, both A and B end up using this identical kAB as the transport data key, so correctness holds.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+kAB is established by S and then used as a traffic key for m4: senc{payload}kAB. However, kAB itself is transmitted inside m2 only encrypted under skAS and skBS. If the adversary later corrupts S and learns skAS or skBS (allowed by the model’s “corrupt keys after the fact”), they can decrypt m2, recover kAB, and then decrypt all previously recorded m4 messages. Thus, for runs where the attacker does not initially know kAB but later learns S’s long‑term keys, Transport-Secrecy of payload under kAB does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not have Forward Secrecy.
+
+Justification:
+- The session key kAB is created by the server S and distributed using only the long‑term symmetric keys skAS and skBS.
+- Once the session ends and kAB is deleted by A and B, the attacker later learns skAS and skBS by assumption.
+- The attacker can then decrypt m2 using skAS to recover kAB, or decrypt the inner part of m2 using skBS (after first decrypting with skAS), and thereby reconstruct kAB.
+- With kAB recovered, the attacker can decrypt m4 and obtain the past application data (payload).
+
+Thus, learning long‑term keys after the session allows decryption of past traffic, so Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Condition (1) fails: A finishes the handshake believing it talks to B after sending m3, but B might never receive or process m3 (the attacker can block or drop it). There is no final message from B proving B’s active participation in that specific run, so A’s successful completion does not imply B actually took part in that handshake.
+
+no  
+Condition (2) fails: B’s application data message in m4 is only authenticated with the freshly issued kAB and timestamp t, but the protocol does not cryptographically bind the channel to both parties’ identities in the data messages. If kAB is later compromised (allowed in the model), the adversary can replay/forge `senc{payload}kAB` and A will accept it as from B, even though B did not intentionally send that specific payload to A on that channel instance.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If an attacker compromises B’s long‑term key skBS, they can decrypt and read `senc{A.kAB.t}skBS` in m3, learning kAB. With kAB, the attacker can then send `senc{payload}kAB` to B and make B accept it as if it came from A. Thus, the protocol is not resistant to KCI with respect to the recipient B.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is not resistant to identity mis-binding / UKS attacks.
+
+Justification:
+The traffic key kAB is generated solely by the server S (no key derivation from identities or roles) and is used directly as the session key. In message m3, B receives senc{A.kAB.t}skBS, verifies it with skBS, and learns that S vouches that “A shares kAB with someone,” but B has no cryptographic binding that this kAB is intended specifically for (A,B) as the peer pair in this session.
+
+Because:
+- The only identity binding for B’s view is that S says “A, kAB, t” under skBS.
+- There is no inclusion of B’s identity or role inside the inner encryption that reaches B (m3), nor any proof from A that it is using kAB specifically to talk to B (no MAC or key confirmation with identities).
+- kAB is a plain symmetric key value the adversary can replay in different contexts and reuse the same ciphertext senc{A.kAB.t}skBS in sessions involving different intended peers.
+
+An active adversary that can act as parties and replay messages can:
+1. Obtain a valid pair (kAB, senc{A.kAB.t}skBS) from some run involving A and a genuine B.
+2. Initiate or splice another run where a different honest party V is led to believe it shares key kAB with A (e.g., by replaying m3 to V, where V is configured so that it accepts any S-issued ticket containing A and a fresh-looking t, and there is no cryptographic check that the ticket was meant for V).
+3. As long as both honest parties A and V end up using the same kAB (S or the attacker ensuring reuse) and have no check tying the key to the exact peer identity and role, both will accept the same key but associate it with different peers (A thinks it’s with B; V thinks it’s with A).
+
+Thus, the protocol lacks a strong cryptographic binding between the traffic key, the two endpoint identities, and their roles, enabling an unknown key-share / identity mis-binding attack.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The timestamp t is never checked for freshness or uniqueness across sessions, and there is no session identifier or nonce binding sessions. An attacker who records m3 = senc{A.kAB.t}skBS can later replay it to B; B will accept kAB and treat it as a fresh key for a new run, thus violating the requirement that any protocol message be accepted at most once as fresh/valid.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol is vulnerable to session duplication because the “session parameters” (kAB, t) are entirely chosen by S and can be reused:
+
+- Session parameters:  
+  - The traffic key is kAB; the only other session parameter is t.  
+  - Both are chosen by S; the model does not enforce that (kAB, t) are fresh per session, so S (or an attacker replaying S’s message) can reuse the same (kAB, t) for multiple runs.
+
+- Traffic key derivation:  
+  - A and B do not derive kAB from fresh nonces or ephemeral keys; they simply accept kAB as given inside the encrypted messages from S. There is no key schedule or unique per-session derivation.
+
+- Attack / duplication scenario:  
+  - S creates one valid message m2: `senc{B.kAB.t.senc{A.kAB.t}skBS}skAS`.  
+  - An active adversary records m2.  
+  - Later, the adversary replays this same m2 to A as if it were a new run.  
+  - A (honest) starts what it considers a *new* initiator session (fresh local state) with S, but receives the old m2 and accepts kAB,t again.  
+  - A then sends m3: `senc{A.kAB.t}skBS` to B for this second session, identical to the first run’s m3.  
+  - B, on receiving this replay m3, can similarly treat it as a distinct responder session (depending on the local session-tracking logic), yet ends up using the same kAB and transcript.
+
+This yields two logically distinct A-initiator sessions (and likewise for B as responder) that share the same handshake transcript and the same traffic key, violating Session Uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol is vulnerable to a classic Denning–Sacco attack: an adversary who later learns an old kAB can replay an old `{A.kAB.t}skBS` to B and establish a “new” session using that old key. B’s local view (fresh session with A, using kAB, some t) does not match A’s current view (A may think no such new session exists, or that a different key/timestamp is in use). Thus, two sessions can share the same apparent transcript on B’s side but disagree on peer identity/epoch or key freshness on A’s side, violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Static identities A, B, and S appear in plaintext in message [m1] (`A.B`), allowing an observer to directly learn which parties are in the session, so the protocol does not provide identity hiding.

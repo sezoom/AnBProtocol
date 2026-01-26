@@ -1,0 +1,112 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol DenningSacco:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent 	      A, B, S;
+    Number 		  t;
+    Data payload;
+    Symmetric_key skAS, skBS,kAB;
+
+
+Knowledge:
+    A: A,B, S, skAS;
+    B: A, B,S, skBS;
+    S: S, A, B, skAS, skBS;
+
+Actions:
+    [m1] A -> S             : A.B;
+    [m2] S -> A (kAB, t)    : senc{B.kAB.t.senc{A.kAB.t}skBS}skAS;
+    [m3] A -> B             : senc{A.kAB.t}skBS;
+    [m4] B -> A (payload)	: senc{payload}kAB;
+
+Goals:
+    kAB secret between A,B;
+    B ->* A : payload
+
+ChannelKeys:
+    K(A,B): kAB;
+    K(B,A): kAB;
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Because with no message modification, A decrypts [m2] using `skAS` and learns a unique `kAB,t` chosen by S; B decrypts [m3] using `skBS` and learns the same `kAB,t` (it is exactly the inner ciphertext from [m2]). Then [m4] is encrypted under that `kAB`, so both sides necessarily use the same transport key `kAB` when the run completes.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The only transport message of type **Data** is **[m4]**: `B -> A : senc{payload}kAB`, and the traffic key for the channel `(A,B)` is `kAB` (from `ChannelKeys: K(A,B)=kAB, K(B,A)=kAB`).  
+Transport-Secrecy does **not** hold because `kAB` is sent from `S` to `A` in **[m2]** and is protected only under the long-term key `skAS`. Under the model’s “corrupt keys after the fact” capability, the attacker can record [m2], later learn `skAS`, decrypt [m2] to obtain `kAB`, and then decrypt the previously recorded [m4] to learn `payload`, violating secrecy even though the attacker did not initially know `kAB` when [m4] was sent.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+If the adversary records the traffic and, after the session ends, learns the long‑term keys skAS and skBS, they can decrypt m2 with skAS to recover kAB, then use kAB to decrypt the application data in m4 (senc{payload}kAB). Thus past application data becomes recoverable after long‑term key compromise, so Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+B can accept the payload in [m4] without A having participated: an active attacker who learns an old session key \(kAB\) “after the fact” (as allowed by the model) can record a past \([m4]\) ciphertext \(senc\{payload\}_{kAB}\) and later replay it to B, who will decrypt and accept it as “from A” even though A did not intentionally send it in that run (no freshness/anti-replay binding on payload).
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises **B’s long‑term key skBS**, they can impersonate **A to B**: they choose any `kAB,t`, send `[m3] senc{A.kAB.t}skBS` encrypted under `skBS` to B, which B will accept as coming from S/A. Then B will use that attacker-chosen `kAB` and accept/produce `[m4] senc{payload}kAB`, so the adversary can decrypt/forge application messages.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The session key `kAB` is not computed by A or B from bound inputs; it is *chosen by S* and delivered under long-term symmetric keys (`skAS` to A, `skBS` to B). The “ticket” for B is `senc{A.kAB.t}skBS`, which does not cryptographically bind B’s identity (or A’s intended peer) to the key beyond being wrapped for `skBS`.
+
+Concrete UKS trace (adversary I controls the network; S and B honest; A honest):
+1. `A -> S : A.B`
+2. `S -> A : senc{ B.kAB.t.  senc{A.kAB.t}skBS }skAS`
+3. I strips the outer layer (cannot decrypt) is not needed; I simply forwards the inner ticket to a *different* honest party `C` (who also shares `skBS` with S, i.e., C is another agent with the same long-term key as B, or equivalently B’s key is reused/aliased across identities in the model/PKI).  
+   `I(A) -> C : senc{A.kAB.t}skBS`
+4. `C` decrypts with `skBS`, accepts `kAB` believing the peer is `A` (since ticket contains `A`), and uses `kAB` for traffic.
+5. `A` associates `kAB` with peer identity `B` (because S told A “B.kAB.t…” inside the message under `skAS`), but `C` associates the same `kAB` with peer identity `A`. Thus A thinks peer is B, while the other honest endpoint is C (≠ B): identity mis-binding/UKS.
+
+This works because acceptance/peer-binding relies on the long-term key used to open the ticket, not on an explicit cryptographic binding of *both* identities to `kAB` that the receiver can verify uniquely.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+B will accept `[m3] senc{A.kAB.t}skBS` more than once: an active attacker can record a previously valid `[m3]` and replay it later to B. Since B has no freshness check (no nonce/challenge, no remembered `t`, no session identifier), B will decrypt with `skBS`, accept the old `(A,kAB,t)` as a new run, and may proceed to send `[m4]` again under the old `kAB`.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol is vulnerable to session merging/duplication because the “session parameters” are not fresh per run: only `t` is a number carried in the ticket, but it is chosen by `S` and is not guaranteed fresh/unique, and `kAB` is also chosen by `S` (not derived from fresh initiator/responder nonces). The traffic key is simply the server-chosen `kAB` extracted by `A` from `[m2]` and by `B` from the ticket `[m3]`; there is no key derivation that binds `kAB` to a unique session ID or to unique nonces from both parties.
+
+Attack/scenario (session duplication with same traffic key and transcript):
+1) An honest run occurs: `A -> S: A.B`; `S -> A: senc{B.kAB.t.senc{A.kAB.t}skBS}skAS`; `A -> B: senc{A.kAB.t}skBS`. The adversary records `[m3]` (the “ticket”).
+2) Later, the adversary replays the exact same `[m3]` to `B` again.
+3) `B` (as responder) decrypts with `skBS`, accepts `A,kAB,t` again, and proceeds to `[m4] B -> A: senc{payload}kAB`.
+
+This creates two logically distinct responder sessions at `B` (two separate acceptances triggered at different times by two different network deliveries) that end with the same traffic key `kAB`. Moreover, the handshake transcript on `B`’s side (received `[m3]`) is identical in both sessions. These are genuinely different sessions (distinct occurrences / state machines in time), not just two views of one run, because `B` completed one responder session upon the first receipt and later completed another upon the replay, with no freshness check capable of linking/rejecting the replayed ticket.
+
+Therefore Session Uniqueness does not hold.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+Denning–Sacco is vulnerable to replay of the “ticket” `senc{A.kAB.t}skBS`: an active adversary who later learns an old `kAB` (or obtains it via old session compromise) can replay `[m3]` to `B`, making `B` accept and use that old `kAB` while `A` is not in the same session. Thus two sessions can have the same final transcript on `B`’s side (accepting the same ticket and then exchanging `senc{payload}kAB`) but disagree on the peer/session state (A not engaged / different session), violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+[m1] sends the static identities `A.B` in cleartext on the network, so a passive/active observer of a single session can directly learn which long-term identities are participating; therefore identity hiding is not satisfied.

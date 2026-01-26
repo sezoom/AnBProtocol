@@ -1,0 +1,100 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol ISO_onepass_CCF:
+
+Declarations:
+    mac/2;
+
+Types:
+    Agent A,B;
+    Number NA;
+    Data    Text1,Text2,tagISO_onepass_CCF1,tagISO_onepass_CCF2;
+    Function mac;
+    Symmetric_key skAB;
+
+Knowledge:
+    A: A, B, skAB;
+    B: B, A, skAB;
+
+Public:
+    A,B;
+Private:
+    skAB;
+Actions:
+    [m1] A -> B (NA) : tagISO_onepass_CCF1 . NA . B . Text2 .
+                  mac{tagISO_onepass_CCF2. NA. B. Text1}skAB . Text1;
+
+Goals:
+    B ->* A : NA. B . Text1;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+A sends Text1 (the transport key) and MAC{tag, NA, B, Text1}skAB; an honest B with the pre-shared skAB can verify the MAC and recover NA and Text1, so both honest parties end up using the same Text1.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+m1: A -> B carries tagISO_onepass_CCF1, NA, B, Text2, mac{tagISO_onepass_CCF2 . NA . B . Text1}skAB, Text1. The traffic key is skAB (used to compute the MAC). Text1 (and Text2) are Data and are sent in the clear; the MAC only authenticates them, it does not hide them. Hence an active Dolev–Yao adversary (without skAB) can nevertheless read Text1, so Transport‑Secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol uses only a long-term symmetric key (skAB) and a MAC; there are no ephemeral keys or DH exchanges. NA, B and Text1 are sent in the clear in the single message, and the MAC does not provide confidentiality. Under the Dolev–Yao model the adversary can record the message and, after learning the long-term key skAB (as allowed by the post-compromise assumption), can verify/produce MACs and fully recover/confirm the session’s application data. Therefore forward secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol is one‑pass: A can consider the handshake complete immediately after sending m1 but receives no response, so A has no evidence that B actually participated. The MAC only proves possession of skAB (and does not provide an explicit A identity or session binding/freshness that B or A could check), so an active adversary can replay or inject recorded messages to make the other party accept without the claimed peer intentionally participating — therefore the mutual‑authentication conditions do not hold.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Justification: The only authentication is a MAC under skAB. If the recipient’s long-term key skAB is compromised, the attacker can compute valid MACs. The attacker can therefore forge and send m1 = tagISO_onepass_CCF1 . NA . B . Text2 . mac{tagISO_onepass_CCF2 . NA . B . Text1}skAB . Text1 to B. B will verify the MAC (it knows skAB) and accept NA . B . Text1 as if from A. Hence KCI is possible.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The MAC and message do not cryptographically bind the initiator identity A (the MAC is over tag, NA, B, Text1 but not A), so a network attacker can relay A's single message while spoofing the channel sender. Concrete trace:
+1) A -> Attacker: M = tag1.NA.B.Text2.mac{tag2.NA.B.Text1}skAB.Text1
+2) Attacker -> B (claims to be I): M
+B verifies the MAC (it succeeds because it was produced with skAB), sees NA and B and accepts the session, but attributes the session to the channel sender I (not A). A meanwhile believes it talked to B. Thus both endpoints use the same key (skAB) but B's view of the peer identity differs (unknown-key-share), so the protocol is not resistant.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+An active adversary can record A's single message m1 and later replay the exact same bytes to B. B only checks the MAC (which is valid because it was computed with the shared key and the message contents include NA,B,Text1) but has no mechanism to detect freshness or that NA was already used (no B-generated nonce, timestamp, session identifier or stateful duplicate check). Thus the recorded message will be accepted again, so the protocol is not resistant to replay.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+Justification: The protocol uses the long‑term symmetric key skAB directly as the MAC key (no per‑session key derivation) so every run between A and B uses the same traffic key; therefore multiple honest initiator or responder sessions necessarily share the same traffic key (violation of Session Uniqueness). Concretely:
+
+- Traffic-key reuse: If A runs two distinct initiator sessions I1 and I2 (e.g. with nonces NA1 ≠ NA2 or different timestamps/texts), both messages are MACed under the same skAB. Those are genuinely distinct sessions (different NA or timing) but they end up using the identical traffic key skAB.
+
+- Handshake transcript duplication (replay): An adversary that records A's single message
+  tag1 . NA . B . Text2 . mac{tag2. NA. B. Text1}skAB . Text1
+  and replays it later to B will cause B to start a new responder session with exactly the same handshake transcript and the same MAC (since MAC verifies under skAB). The two responder sessions are distinct (occur at different times and are separate runs) but share the identical transcript and traffic key.
+
+Because neither per‑session key derivation nor any mechanism preventing replay/reuse of nonces/transcripts is present, the protocol is vulnerable to session merging/duplication.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The MAC authenticates NA, B and Text1 but does not include the initiator identity (A) or other session-binding data. Hence an attacker (e.g. after learning skAB or by replay/forge) can produce the same final transcript for two sessions while the sender/peer or session state differs. Therefore the transcript does not cryptographically bind the session view → channel binding is not satisfied.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The message m1 contains the recipient identifier B in the clear (tagISO_onepass_CCF1 . NA . B . ... . Text1). Static identifiers are public in the protocol declaration and are transmitted plainly; the MAC under skAB does not hide the parties' identities. Therefore an eavesdropper of a single session can learn that B (and by implication the A–B key-holder pair) participates, so Identity Hiding is not satisfied.

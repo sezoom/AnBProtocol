@@ -1,0 +1,122 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol Kerberos_PKINIT:
+
+Declarations:
+    aenc/2;
+    senc/2;
+    hash/1;
+
+Types:
+    Agent C,ath,g,s;
+    Number N1,N2,T0,T1,T2;
+    Data Payload,tag,
+           tagKPKI1,tagKPKI2,tagKPKI3,tagKPKI4,tagKPKI5,tagKPKI6,tagKPKI7,
+           tagKPKI8,tagKPKI9,tagKPKI10,tagKPKI11,tagKPKI12,tagKPKI13,tagKPKI14;
+    Symmetric_key KCG,KCS,Ktemp,skag,skgs;
+    Function hash;
+    Mapping pk,sk
+
+Knowledge:
+    C   : C, ath, g, s, pk(ath), pk(C), sk(C);
+    ath : ath, g, pk(ath), sk(ath), skag;
+    g   : ath, g, skag, skgs;
+    s   : g, s, skgs;
+
+Public:
+    C,ath,g,s,pk(ath), pk(C);
+
+Private:
+   KCG,KCS,Ktemp,skag,skgs, sk(ath), sk(C);
+
+Actions:
+    [m1] C   -> ath (N1) :
+        tagKPKI1 . C . g . N1 .
+        aenc{ tagKPKI10 . T0 . N1 . hash(tagKPKI8 . C . g . N1) }sk(C);
+
+    [m2] ath -> C (KCG, T1, Ktemp) :
+        tagKPKI9 . C .
+        senc{ ath . C . g . KCG . T1 }skag .
+        senc{ g . KCG . T1 . N1 }Ktemp .
+        aenc{ tag . aenc{ tagKPKI11 . Ktemp }sk(ath) }pk(C);
+
+    [m3] C   -> g (N2) :
+        s . N2 .
+        senc{ ath . C . g . KCG . T1 }skag .
+        senc{ tagKPKI3 . C . T1 }KCG;
+
+    [m4] g   -> C (KCS, T2) :
+        tagKPKI4 . C .
+        senc{ tagKPKI5 . C . s . KCS . T2 }skgs .
+        senc{ tagKPKI2 . s . KCS . T2 . N2 }KCG;
+
+    [m5] C   -> s :
+        senc{ tagKPKI6 . C . s . KCS . T2 }skgs .
+        senc{ tagKPKI7 . C . hash(tagKPKI13 . T2) }KCS;
+
+    [m6] s   -> C :
+        senc{ tagKPKI12 . hash(tagKPKI14 . T2) }KCS .
+        senc{ tagKPKI11 . tag . Payload }KCS;
+
+Goals:
+    s *->* C : Payload;
+
+ChannelKeys:
+  K(C,s): KCS;
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+In an honest, unmodified run both parties derive/use the same transport key **KCS**: **g** generates KCS and sends it to **C** in \[m4\] inside `senc{ tagKPKI2 . s . KCS . T2 . N2 }KCG` (only C can decrypt using KCG obtained from ath), and to **s** inside `senc{ tagKPKI5 . C . s . KCS . T2 }skgs` (only s can decrypt using skgs). Thus C and s end up with the identical KCS and all later messages \[m5,m6\] are encrypted under that same KCS, confirming correctness for the transport data key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+The traffic key for channel \(K(C,s)\) is \(KCS\). The only transport message of type `Data` is `Payload` in \([m6]\): `senc{ tagKPKI11 . tag . Payload }KCS`. Under the Dolev–Yao model, if the attacker does not initially know \(KCS\), they cannot decrypt this ciphertext to learn `Payload`, and no other message reveals \(KCS\) in the clear or under a key the attacker is assumed to know. Therefore the attacker cannot obtain `Payload` from traffic on the honest \(C\)–\(s\) channel, so Transport-Secrecy holds.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+After the session, the adversary learns all long-term keys including skgs (shared between g and s). In message [m5], C sends `senc{tagKPKI6 . C . s . KCS . T2}skgs`, which contains the session key `KCS` encrypted only under `skgs`. Once `skgs` is revealed post-session, the adversary can decrypt [m5] to recover `KCS`, and then decrypt the recorded application-data message [m6] (`senc{...Payload}KCS`) to obtain `Payload`. Hence past application data is not protected against later compromise of long-term keys, so forward secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+An active Dolev–Yao attacker can impersonate **s** to **C** on the application channel: after learning **KCS** (e.g., by corrupting **g** or **s**, or via “corrupt keys after the fact”), the attacker can forge **m6** (both parts are only `senc{…}KCS` with no signature/MAC under an uncorrupted long‑term key). Then **C** can accept a plaintext `Payload` “from B=s” even though **s** did not intentionally send it, violating the second mutual-authentication condition.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises C’s long-term private key `sk(C)`, they can impersonate the AS `ath` to C in PKINIT: they replay/choose any observed `[m1]` (or start a run) and then send a forged `[m2]` by encrypting under `pk(C)` a chosen `Ktemp` and any `KCG,T1` (they can produce `aenc{…}pk(C)` because encryption uses the public key). C can decrypt it with compromised `sk(C)` and will accept `Ktemp`, then accept the rest of `[m2]` (the `senc{g.KCG.T1.N1}Ktemp` part is also forgeable since the attacker chose `Ktemp`). This lets the attacker drive C to accept subsequent protected application traffic under attacker-chosen keys, i.e., accept messages “as if from” the honest peer `ath` despite only C’s key being compromised (KCI failure).
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol lacks a mechanism for the **server `s`** to ensure message **[m5]** is accepted at most once: it contains no nonce from `s` and no explicit replay cache / unique session identifier, only `T2` (a timestamp) and a hash of `T2`. An active Dolev–Yao attacker who records a valid **[m5]** can replay it to `s` within the validity window of `T2`, and `s` will accept it again as a fresh request (it will decrypt under the same `KCS` and the `hash(tagKPKI13 . T2)` check still holds).
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+KCS (the channel/traffic key K(C,s)) is not bound to a unique initiator/responder session: it is chosen by g in [m4] and sent to C only inside `senc{ tagKPKI2 . s . KCS . T2 . N2 }KCG`, but C never proves to s (in [m5]) any session-unique value such as N2 (or a unique client nonce) under KCS. Message [m5] contains only `T2` and hashes of `T2`, so an active attacker who learns or reuses a valid service ticket/credential for the same `KCS,T2` can replay/duplicate [m5] to s to start multiple logically distinct responder sessions at s that all end up using the same traffic key KCS, yielding identical responder-side handshake transcripts (and effectively session merging). This violates “at most one honest responder session per traffic key/transcript.”
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The final transcript does not uniquely bind the session view/keys: message [m3] carries `s . N2` outside encryption and is not authenticated or integrity-protected, while `s` is only included inside the encrypted part of [m4]. An active adversary can alter the cleartext `s` value in [m3] (or replay [m3] with a different visible `s`) without affecting what `g` decrypts/accepts or the derived `KCS`. Thus two sessions can have the same effective transcript/derived traffic key material while the parties have different peer/role views (client thinks it contacted a different `s` than the one actually authorized inside the ticket), violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+C and s (and g) are sent in the clear: m1 contains “C . g” in plaintext, m3 starts with plaintext “s”, and m4 contains plaintext “C”; also m2 begins with plaintext “C”. Thus a passive observer can directly infer participating static identities from a single session’s traffic (even without any private keys), so identity hiding is not satisfied.

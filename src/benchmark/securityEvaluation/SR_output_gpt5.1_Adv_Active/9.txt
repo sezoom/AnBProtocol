@@ -1,0 +1,120 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 0
+Goals violated (no)    : 10
+Success rate           : 0.0% yes / 100.0% no
+========================================
+
+Protocol nine:
+
+Declarations:
+    aenc/2;
+    senc/2;
+
+Types:
+    Agent A,B,S;
+    Data M;
+    Symmetric_key kb;
+    Mapping pk, sk;
+
+
+Knowledge:
+    A : A, B, S, pk(A), sk(A), pk(S);
+    B : A, B, S, pk(B), sk(B), pk(S);
+    S : A, B, S, pk(S), sk(S), pk(A);
+
+Public:
+    A,B,S,pk(A), pk(B), pk(S);
+
+Private:
+    sk(A), sk(B), sk(S);
+
+
+Actions:
+    [msg1] A -> S      : aenc{ A . pk(A) }sk(A);
+    [msg2] B -> S (Kb) : aenc{ A . Kb }pk(S);
+    [msg3] S -> B      : senc{ pk(A) }Kb;
+    [msg4] B -> A (M)  : aenc{ M }pk(A);
+
+Goals:
+    B ->* S : pk(A);
+
+ChannelKeys:
+    K(B,s) : Kb;
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+B’s transport key Kb and A’s (or S’s) view are not cryptographically linked in the protocol:  
+- S receives Kb only from B (msg2) and then uses it to send pk(A) to B (msg3), but A never receives or uses Kb.  
+- There is no step where A and B both derive or confirm a common symmetric key based on shared inputs; A only ever decrypts msg4 with sk(A).  
+
+Thus there is no guarantee that an honest initiator and responder end up using the same transport data key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+B’s long-term private key sk(B) is never used to protect Kb, and Kb itself is never sent over the network. The only “traffic” protected by Kb is pk(A) in msg3, and pk(A) is already public by declaration. Since the model explicitly assumes that the attacker does not know Kb initially but pk(A) is public, there is no confidential datum whose secrecy depends on Kb. Therefore, the stated transport-secrecy condition does not hold in any meaningful sense for this protocol, as no private term or Data sent under Kb is actually secret.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The session key Kb is only encrypted under S’s long-term public key pk(S) in msg2. After the session, the adversary learns sk(S), so it can decrypt msg2, obtain Kb, then use Kb to decrypt msg3 and recover pk(A). Thus, past session contents become readable once long-term keys are revealed, violating Forward Secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Condition (1) fails. An attacker can impersonate A to S in msg1:  
+- msg1 is `aenc{A . pk(A)}sk(A)`, which is an asymmetric encryption under A’s **secret** key, and sk(A) is known only to A and S (from S’s initial knowledge).  
+- Therefore S can create msg1 itself (since it knows sk(A)) and accept a completed “handshake” with A where A never participated.
+
+no  
+Condition (2) fails. B sends msg4 as `aenc{M}pk(A)` using A’s public key. Any attacker who knows pk(A) can also produce such a ciphertext; there is no authentication tag or signature by B. So A cannot be sure that a received plaintext M “from B” actually came from B.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+The protocol is not KCI-secure: if the attacker compromises B’s long‑term key sk(B), they can run msg2 and msg4 as B, use the session key Kb, and make B accept messages as if they came from A, even though A’s key is not compromised.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is vulnerable to identity mis-binding / UKS attacks.
+
+In this protocol, the traffic key is the symmetric key Kb, chosen by B and sent to S in msg2:
+- B → S: aenc{ A . Kb }pk(S)
+
+S then uses exactly that Kb to protect pk(A) toward B:
+- S → B: senc{ pk(A) }Kb
+
+Thus, Kb is not bound to B’s identity in any message: S only learns A (from msg1) and A, Kb (from msg2), and there is no authenticated link between “this Kb came from B” and “this Kb is for use with A”.
+
+UKS-style mis-binding scenario (intuitive sketch):
+- The adversary intercepts B’s msg2 and replays/redirects it in a different context (e.g., with A or S believing the key is from some other party or session) because msg2 does not authenticate B’s identity or role as part of the key establishment.
+- S simply accepts any aenc{ A . Kb }pk(S) as “a key Kb to be used with A”, regardless of which agent actually sent it.
+- B then associates Kb with S and A as intended, but another honest party (or S on behalf of a different intended peer) may end up using the same Kb under a different belief of which agent chose or owns that key.
+
+Because Kb is not cryptographically bound to both endpoints’ identities and roles (no inclusion of B in the signed/encrypted payload establishing Kb, no mutual confirmation), two honest parties can share the same Kb while disagreeing about the correct peer identity, allowing an unknown key-share / identity mis-binding attack.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+msg3 (`senc{ pk(A) }Kb`) contains only static data and no session-specific freshness (like a nonce, timestamp, or session identifier). An attacker who learns or reuses Kb (e.g., via another run or compromised ChannelKeys) can replay an old msg3 to B, who cannot distinguish it from a fresh response and will accept `pk(A)` again as valid for a new session.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol has no explicit session identifiers, nonces, or unique randomness in the handshake. The traffic key `Kb` is simply chosen by B and sent to S under `pk(S)`; the handshake transcript does not bind `Kb` to any fresh value or unique session parameter visible to A. B can reuse the same `Kb` in multiple logically distinct runs with S (and then with A), leading to different sessions that end with the same traffic key and identical handshake transcripts. Thus, distinct initiator/responder sessions can share both the same traffic key and the same transcript, violating Session Uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+No channel binding: A and B can share the same final transcript (same messages) while having different internal views (e.g., B’s Kb bound to S via msg2 and ChannelKeys, but A has no evidence that Kb or pk(A) came via S or B). The session keys/associations are not uniquely and mutually determined by the transcript, so different roles/peer-identity views are compatible with the same message sequence.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+A’s static identity and long‑term public key pk(A) are explicitly transmitted in msg1 as `aenc{ A . pk(A) }sk(A)`, which uses A’s static signing/encapsulation key. Even if the adversary does not initially know any static private keys, they can see that a message of the fixed form “{A . pk(A)} signed/encrypted under sk(A)” is on the wire and thus link the session to A’s long‑term identity.

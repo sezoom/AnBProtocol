@@ -1,0 +1,117 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol Four:
+
+Declarations:
+    g/0;
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number x, y, N1, N2;
+
+Knowledge:
+    A: A,B, g();
+    B: A,B,g();
+
+Public:
+    g(),A,B;
+
+Private:
+
+Actions:
+    [m1] A -> B (x, N1) : g()^x . N1;
+    [m2] B -> A (y, N2) : g()^y . senc{N1}(g()^x)^y . N2;
+    [m3] A -> B         : senc{N2}(g()^y)^x;
+
+Goals:
+    A ->* B : N1
+    B ->* A : N2
+    (g()^x)^y secret between A,B;
+
+ChannelKeys:
+    K(B,A) = (g()^x)^y;
+    K(A,B) = (g()^y)^x;
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+For honest A,B without message modification, both compute the same transport key because exponentiation is commutative in the exponents:  
+\[(g()^x)^y = g()^{xy} = g()^{yx} = (g()^y)^x.\]  
+Thus K(B,A) and K(A,B) are equal, so correctness holds.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic keys K(B,A) and K(A,B) are defined as (g()^x)^y and (g()^y)^x, but the exponentiations are uninterpreted: there is no algebraic rule equating (g()^x)^y with (g()^y)^x. Each participant therefore uses a different key, so the intended secure channel is never properly established under the symbolic model. As a result, the secrecy goal for (g()^x)^y as a shared traffic key between A and B does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+Forward Secrecy does not hold: all application data is encrypted under the Diffie–Hellman shared secret \((g^x)^y\). After the session, the adversary learns all static/private keys, which in this protocol include the exponents \(x\) and \(y\) (they are the only secrets from which \((g^x)^y\) is derived). Knowing \(x\) and \(y\), the adversary can recompute \((g^x)^y\), derive all channel keys \(K(A,B), K(B,A)\), and thus decrypt all previously recorded ciphertexts.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Condition (1) fails: there is no authentication of A or B’s identities bound to g()^x or g()^y. An active adversary can perform a man‑in‑the‑middle Diffie–Hellman, establishing separate keys with A and B (by relaying or substituting exponents) so that an honest initiator believes it is talking to X while actually talking to the adversary.
+
+no  
+Condition (2) fails: for the same reason, because the channel keys result from an unauthenticated Diffie–Hellman, the adversary can establish its own key with each party and then relay, modify, or inject messages under those keys. Thus A can accept a message “from B” on the channel when it was intentionally sent by the adversary, not by B.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Compromising B’s static long‑term key (its exponent y, hence g^y) allows the attacker to impersonate any honest A to B. Knowing y, the attacker can choose its own x′, send g^x′ and N1 in m1, derive the session key (g^x′)^y, and produce the correct MAC/encryption in m3 for any N2 chosen by B. Thus B will accept messages as if from A, even though only B’s key was compromised, violating KCI resistance.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is vulnerable to identity mis-binding / unknown key-share attacks.
+
+Justification:
+The session key is K = (g^x)^y, derived only from the Diffie–Hellman exponents x and y; it is not bound to the identities A,B (or any roles) in any message. The only “authentication” constraints come from the nonces N1 and N2, but these also are never cryptographically tied to the peer’s identity.
+
+An active adversary M can run two interleaved sessions, relaying and re-labeling messages so that:
+- A completes a run, believing it shares K with B,
+- B completes a run, believing it shares the same K with A,
+but from each party’s protocol view, it is consistent that the peer was some other identity chosen by M (e.g., M forwards A’s g^x and N1 to B as if from M, or vice versa). Since no signatures, MACs, or identity-dependent fields are used in deriving or authenticating K, both honest parties accept the same session key while being potentially mistaken about which principal it is shared with.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol is vulnerable to replay because it does not bind the nonces (N1, N2) or exponents (x, y) to unique session identifiers. An attacker can record an entire run (m1, m2, m3) and later replay m1 and m2 to the same parties in a “new” session. The honest participant will recompute the same key (g()^x)^y and accept the replayed messages as fresh, since nothing in the messages distinguishes the old session from a new one.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol is not secure with respect to Session Uniqueness.
+
+<justification>
+Session parameters are effectively just the exponents x and y and nonces N1 and N2, all assumed freshly chosen per session. The traffic keys are K(B,A) = g^(xy) and K(A,B) = g^(xy); they depend only on x and y.
+
+Because the model is symbolic and does not include any mechanism that enforces probabilistic uniqueness of x, y, or the derived group element g^x, the adversary can cause an honest party to reuse the same exponent (or apparent exponent) across logically distinct sessions. Concretely, the attacker can:
+
+1. Record an honest session between A and B using some ephemeral x and y.
+2. Replay A’s first message [m1] (containing g^x and N1) to B as a new, separate session start.
+3. B treats this as a fresh session, chooses a new N2′ but (from the symbolic perspective) may be induced to reuse the same y or the same g^y (e.g., via replay or by forcing a deterministic choice).
+4. A responds with [m3] using the same x and the same g^y, so both sessions derive the same traffic key g^(xy) but have different nonces (e.g., N2 vs N2′) and are therefore distinct runs.
+
+These runs are distinguishable by their transcripts (different N2 values in m2) but terminate with the same traffic key, violating the requirement that each traffic key correspond to at most one honest initiator session and at most one honest responder session.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol allows sessions with the same final transcript but different internal views of peer identities/roles: the Diffie–Hellman secrets `(g()^x)^y` and `senc{·}` keys are not bound to the identities A,B or to the direction of the run. An active adversary can interpose and replay/misbind exponentials (e.g., reflect or relay g()^x and g()^y between different peers) so that two different logical sessions (with different peers/roles) produce the same observable transcript yet derive the same traffic keys, violating channel binding.
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning: (not provided)

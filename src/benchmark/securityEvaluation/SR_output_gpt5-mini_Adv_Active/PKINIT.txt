@@ -1,0 +1,127 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 5
+Goals violated (no)    : 5
+Success rate           : 50.0% yes / 50.0% no
+========================================
+
+Protocol Kerberos_PKINIT:
+
+Declarations:
+    aenc/2;
+    senc/2;
+    hash/1;
+
+Types:
+    Agent C,ath,g,s;
+    Number N1,N2,T0,T1,T2;
+    Data Payload,tag,
+           tagKPKI1,tagKPKI2,tagKPKI3,tagKPKI4,tagKPKI5,tagKPKI6,tagKPKI7,
+           tagKPKI8,tagKPKI9,tagKPKI10,tagKPKI11,tagKPKI12,tagKPKI13,tagKPKI14;
+    Symmetric_key KCG,KCS,Ktemp,skag,skgs;
+    Function hash;
+    Mapping pk,sk
+
+Knowledge:
+    C   : C, ath, g, s, pk(ath), pk(C), sk(C);
+    ath : ath, g, pk(ath), sk(ath), skag;
+    g   : ath, g, skag, skgs;
+    s   : g, s, skgs;
+
+Public:
+    C,ath,g,s,pk(ath), pk(C);
+
+Private:
+   KCG,KCS,Ktemp,skag,skgs, sk(ath), sk(C);
+
+Actions:
+    [m1] C   -> ath (N1) :
+        tagKPKI1 . C . g . N1 .
+        aenc{ tagKPKI10 . T0 . N1 . hash(tagKPKI8 . C . g . N1) }sk(C);
+
+    [m2] ath -> C (KCG, T1, Ktemp) :
+        tagKPKI9 . C .
+        senc{ ath . C . g . KCG . T1 }skag .
+        senc{ g . KCG . T1 . N1 }Ktemp .
+        aenc{ tag . aenc{ tagKPKI11 . Ktemp }sk(ath) }pk(C);
+
+    [m3] C   -> g (N2) :
+        s . N2 .
+        senc{ ath . C . g . KCG . T1 }skag .
+        senc{ tagKPKI3 . C . T1 }KCG;
+
+    [m4] g   -> C (KCS, T2) :
+        tagKPKI4 . C .
+        senc{ tagKPKI5 . C . s . KCS . T2 }skgs .
+        senc{ tagKPKI2 . s . KCS . T2 . N2 }KCG;
+
+    [m5] C   -> s :
+        senc{ tagKPKI6 . C . s . KCS . T2 }skgs .
+        senc{ tagKPKI7 . C . hash(tagKPKI13 . T2) }KCS;
+
+    [m6] s   -> C :
+        senc{ tagKPKI12 . hash(tagKPKI14 . T2) }KCS .
+        senc{ tagKPKI11 . tag . Payload }KCS;
+
+Goals:
+    s *->* C : Payload;
+
+ChannelKeys:
+  K(C,s): KCS;
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Justification: g generates KCS and sends it twice in m4: once encrypted under KCG (senc{…}KCG) so C can learn KCS, and once encrypted under skgs (senc{…}skgs) so only s (who knows skgs) can learn KCS. C forwards the skgs-encrypted blob unchanged in m5 to s. With honest parties and no message modification C cannot forge or alter the skgs-encrypted blob (it lacks skgs), so s decrypts the original KCS that C holds. Therefore both sides end up using the same transport key KCS.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+Traffic key for the C–s channel is KCS (declared in ChannelKeys). The Payload is carried in message m6 as senc{ tagKPKI11 . tag . Payload }KCS (so m6 is the transport message of interest); KCS itself is created by g in m4 and delivered to C encrypted under KCG (senc{ ... }KCG) and delivered to s protected under skgs (senc{ ... }skgs / later messages). KCG and Ktemp and the long‑term keys (skag, skgs, sk(C), sk(ath)) that protect the delivery of KCS/KCG are private and not known to the attacker initially. Under the Dolev–Yao model the attacker cannot break the cryptography or recover KCS from those ciphertexts, so the attacker cannot decrypt m6 and learn Payload. Hence transport secrecy for s -> C : Payload holds.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not provide forward secrecy. An active adversary who records the run can, after learning the parties' long‑term keys, recover the session keys and thus the application payload:
+
+- From m2: the blob aenc{ ... aenc{ tagKPKI11 . Ktemp }sk(ath) }pk(C) is encrypted to C. Once the adversary learns sk(C) after the session, they decrypt the outer aenc and obtain Ktemp (the inner value is a signed value, so no extra secrecy).
+- Using Ktemp they decrypt the accompanying component in m2 senc{ g . KCG . T1 . N1 }Ktemp and recover KCG.
+- Using KCG they decrypt the component in m4 senc{ tagKPKI2 . s . KCS . T2 . N2 }KCG and recover KCS.
+- With KCS they decrypt the application data in m6 senc{ tagKPKI11 . tag . Payload }KCS and obtain Payload.
+
+Thus even if session keys were deleted, disclosure of long‑term keys (sk(C), etc.) enables reconstruction of the session cleartext.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Because the KDC/g (agent g) learns the session key KCS (m4) it can itself forge or replay messages under KCS (m6). C accepts Payload encrypted under KCS and cannot distinguish whether it was produced by s or by g (or an adversary who controls g/the network). Thus C may accept a message "from s" that s did not intentionally send, violating the mutual-authentication requirement.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the recipient's long-term key skgs is compromised the attacker can impersonate C to s. In m4 g -> C the blob senc{ tagKPKI5 . C . s . KCS . T2 }skgs is encrypted under skgs; with skgs the attacker decrypts it and learns KCS. The attacker can then forge m5 by (re)encrypting the first part under skgs and creating the second part under KCS (which they now know). s will accept that message as coming from C and proceed (sending Payload in m6). Hence a compromise of s's static key enables impersonation (KCI).
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+An active attacker can record and later replay forwarded ciphertexts (which honest intermediaries simply relay) so an honest recipient will accept them again. Example: record message [m5] (C -> s) = senc{...}skgs . senc{...}KCS. The attacker can replay that exact m5 to s; s will decrypt the skgs-encrypted part (it was created by g) to recover KCS and T2 and will accept and respond (m6) even though the message is from an old session. Similar replays are possible for m3 to g (C merely forwards ciphertexts from ath) so g will decrypt and accept a replayed request. The protocol has no per-recipient nonce-challenge or replay cache enforced in the model (timestamps T1/T2 exist but no freshness-check/replay-state is specified), so replay acceptance is possible.
+
+---8: Session Uniqueness ---
+Result: yes
+Reasoning: (not provided)
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Multiple protocol messages carry plaintext identities. For example m1 contains "C . g . N1" in the clear, m2 and m4 include "C" as an explicit clear field, and m3/m4 expose "s" or include it in clear fields. Public keys pk(C)/pk(ath) are public so signed/encrypted blobs can be linked to those identities. Hence an eavesdropper can determine which long‑term identities participate.

@@ -1,0 +1,91 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 0
+Goals violated (no)    : 10
+Success rate           : 0.0% yes / 100.0% no
+========================================
+
+Protocol ISO_twopass_symm:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B,S;
+    Number RA,RB;
+    Data Text1,Text2,tagISO_twopass_symm1,tagISO_twopass_symm2;
+    Mapping pk,sk
+
+Knowledge:
+    A: A, B, pk(A), sk(A), pk(S);
+    B: A, B,sk(B) pk(S),pk(A);
+
+Public:
+    pk(A),pk(B),pk(S);
+
+Private:
+    sk(A), sk(s),sk(B);
+
+Actions:
+    [m1] B -> A (RB) : tagISO_twopass_symm1 . RB;
+    [m2] A -> B (RA) : aenc{ tagISO_twopass_symm2 . A . pk(A) }sk(s) .
+                       aenc{ RA . RB . B . Text2 }sk(A);
+
+Goals:
+    B ->* A : Text2;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+The protocol never derives or confirms any shared transport-data key (or PSK-derived key): it only exchanges nonces and encrypted payloads. Moreover, in message 2 the first ciphertext is encrypted under `sk(s)` (the server’s secret key) which neither A nor B is assumed to know, so an honest party cannot decrypt/validate it; there is no key agreement/confirmation step ensuring both sides end with the same key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+Text2 is sent in message [m2] inside `aenc{ RA . RB . B . Text2 }sk(A)`, so the traffic key is `sk(A)`. Under the given active adversary model, the attacker can act as role **B** and send `[m1]` to A, then receive `[m2]` from A. Since `pk(A)` is public, the attacker can instantiate as `B` with `pk(B)=pk(A)` so that A encrypts under `sk(A)=sk(B_attacker)`, which the attacker knows; they can then decrypt and learn `Text2`. Hence Transport‑Secrecy for `Text2` does not hold even when the attacker does not initially know `sk(A)`.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The session application data `Text2` is sent in `[m2]` as `aenc{ RA . RB . B . Text2 }sk(A)`, i.e., encrypted under A’s long-term static private key `sk(A)` (not under an ephemeral/session key). Under the given FS definition, after the session the adversary learns all static private keys, including `sk(A)`. Since the adversary can record `[m2]` and later obtain `sk(A)`, they can decrypt that ciphertext and recover `Text2`. Therefore the protocol does not provide Forward Secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+B has no way to authenticate A (or bind A’s response to B’s challenge) because message [m2] is encrypted under `sk(A)`, which B does not know, so B cannot verify/decrypt it. An active attacker can relay [m1] from B to A and forward any resulting [m2] to B; B may accept without A being the intended peer or without B knowing who created the response. Therefore the “if initiator completes/host accepts then peer must have participated/intentionally sent” mutual authentication conditions do not hold.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+KCI attack: if the adversary compromises **sk(B)** (the recipient’s long‑term key), they can impersonate **A** to **B** by sending in [m2] a valid second ciphertext `aenc{ RA . RB . B . Text2 }sk(B)` (since B decrypts with its own key). The first part `aenc{ tagISO_twopass_symm2 . A . pk(A) }sk(s)` can be replayed from any prior run (or obtained from S once), so B accepts `Text2` as coming from A although it was created by the attacker.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+B has no way to cryptographically bind “who A is” to the session key/material it accepts: in [m2] the only authenticated part for B is `aenc{ tagISO_twopass_symm2 . A . pk(A) }sk(s)` (signed by S), but the session key/material that would be derived from `RA,RB` is carried in `aenc{ RA . RB . B . Text2 }sk(A)` and this part is not tied to the S-signed identity block. Thus an active attacker can run two sessions and cause B to accept the same `RA,RB`-derived traffic key while associating it with the wrong peer identity by replaying/substituting the S-signed identity certificate independently of the `RA,RB`-carrying part (unknown key-share/identity mis-binding).
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+An attacker can replay message **[m2]** from A to B in a later session: B’s only session-linking value is **RB**, but B sends **RB in the clear** in [m1], so the attacker can start a new run by forwarding an old **RB** (or causing B to reuse/accept an old RB) and then replay the previously recorded **aenc{RA.RB.B.Text2}sk(A)**. Since there is no explicit freshness check (e.g., nonce cache/timestamp) ensuring RB hasn’t been used before, B can accept the replayed [m2] again.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+B’s first message is just `tagISO_twopass_symm1 . RB` (no identity binding, no integrity), so an active adversary can replay the *same* `RB` to A multiple times, causing A to start two distinct initiator sessions with identical session parameters (`RB` equal; `RA` not used to derive any key) and produce the same “traffic key” (there is no explicit key derivation at all; the only protected payload is `aenc{ RA . RB . B . Text2 }sk(A)`, which uses only A’s long‑term key). These two initiator sessions are genuinely distinct (two separate local session states/runs at A triggered by two deliveries of m1), yet they share the same handshake transcript component `m1` (same `RB`) and there is no session identifier or transcript hash to prevent merging; similarly, B can be induced to accept replayed `m2` messages as separate responder sessions since nothing ensures uniqueness beyond `RB`, which the attacker can reuse.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+An active adversary can intercept m1 and send any RB′ to A. A’s reply m2 is not bound to B’s actual view/identity: the “certificate” part aenc{tag2.A.pk(A)}sk(S) contains no B/RA/RB, and the data part aenc{RA.RB.B.Text2}sk(A) is only under A’s long‑term key and thus forgeable/decryptable by the adversary after later compromise of sk(A). This enables transcript/view mismatch across sessions (B may accept a message tied to a different RB or different intended peer), so equal transcripts do not imply the same peer identities/state nor consistent key derivation.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+In message [m2], A’s static identity and static public key are sent inside `aenc{ tagISO_twopass_symm2 . A . pk(A) }sk(s)`, i.e., encrypted under `sk(s)`. Since `pk(S)` is public and the adversary controls the network, the adversary can obtain/know `pk(S)` and thus decrypt this ciphertext to learn `A` and `pk(A)`, revealing the participating static identity from a single observed session.

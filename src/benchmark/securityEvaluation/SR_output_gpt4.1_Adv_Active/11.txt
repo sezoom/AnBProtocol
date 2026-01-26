@@ -1,0 +1,107 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 0
+Goals violated (no)    : 10
+Success rate           : 0.0% yes / 100.0% no
+========================================
+
+Protocol eleven:
+
+Declarations:
+    aenc/2;
+    senc/2;
+    h/1;
+    g/0;
+
+Types:
+    Agent A,B;
+    Number na,nb,N;
+    Function h;
+    Mapping pk
+
+Knowledge:
+    A : A, B, pk(A), sk(A), pk(B), g();
+    B : A, B, pk(A), pk(B), sk(B), g();
+
+
+Public:
+    pk(A), pk(B), g();
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [msg1] A -> B (na)        : aenc{ g()^na . A . pk(A) }sk(A) . pk(A).g()^na;
+    [msg2] B -> A (N, nb)     : aenc{ N . g()^nb . B . pk(B) }pk(A);
+    [msg3] A -> B             : senc{ h(N) }(g()^(nb*na));
+    [msg4] B -> A             : aenc{ g()^(na*nb) }sk(B);
+
+Goals:
+    B -> A : (A, B, g^na, g^nb, g^(na*nb), N);
+    A -> B : (A, B, g^na, g^nb, g^(na*nb), N);
+
+    N secret between A,B;
+    g^(nb*na) secret between A,B;
+    g^(na*nb) secret between A,B;
+
+ChannelKeys:
+    K(A,B) : g^(nb*na);
+    K(B,A) : g^(na*nb)
+end
+
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+The protocol defines the channel keys as K(A,B) = g^(nb*na) and K(B,A) = g^(na*nb). In general, g^(nb*na) = g^(na*nb), so the keys are mathematically equal. However, the protocol notation distinguishes K(A,B) and K(B,A) as separate keys, which could imply different usage or directionality. If the implementation treats them as different (e.g., uses them for different directions), then the same key material is used, but the protocol as written does not explicitly state that both parties use the same key for both directions. Thus, correctness in the sense of "the same transport data key on both sides" is not fully guaranteed by the protocol as written.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+<justification>
+The protocol uses two different traffic keys for encryption: g^(nb*na) (used by A to B in msg3) and g^(na*nb) (used by B to A in msg4). However, since exponentiation is commutative (i.e., nb*na = na*nb), these two keys are actually equal: g^(nb*na) = g^(na*nb). Thus, both directions use the same traffic key. If the adversary learns one key (e.g., via compromise or after-the-fact corruption), they can decrypt both directions, violating the intended separation of channel keys and thus breaking transport secrecy as defined.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+After the session ends and the adversary learns all static private keys (sk(A), sk(B)), they can decrypt all aenc-encrypted messages in the protocol, including those that reveal the Diffie-Hellman exponents (na, nb) and the session secrets (g^(na*nb), g^(nb*na)). Since the protocol does not use ephemeral Diffie-Hellman keys or ensure that the session keys cannot be reconstructed from long-term keys, the adversary can reconstruct the session keys and decrypt past session data. Thus, Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification> The protocol does not provide explicit evidence that the peer participated in the handshake with the correct identity. In particular, in msg2, B responds with an encrypted message containing N, g^nb, B, and pk(B), but there is no signature or proof that B actually constructed this message (it is only encrypted under pk(A)). An active adversary could replay or inject msg2 with a different B, and A would not be able to distinguish. Similarly, the final message from B to A (msg4) is signed by B, but it only contains g^(na*nb) and not the session context or A's identity. Thus, an adversary could potentially cause A or B to accept a session with the wrong peer, violating mutual authentication.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises the recipient's (e.g., B's) long-term private key sk(B), they can impersonate any other honest peer (e.g., A) to B. Specifically, the attacker can generate valid msg4 (aenc{ g()^(na*nb) }sk(B)) and decrypt any messages encrypted to B. Since the protocol does not bind the sender's identity to the ephemeral keys or session, B cannot distinguish whether the messages come from A or from an attacker using sk(B). Thus, the protocol is not KCI-secure.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is **not** resistant to identity mis-binding / UKS attacks.
+
+<justification>
+The session key is derived from \( g^{na*nb} \) (or \( g^{nb*na} \)), which depends only on the exchanged nonces \( na \) and \( nb \). The identities (A, B) are included in the signed/encrypted messages, but the key derivation itself does not cryptographically bind the peer's identity to the session key. An active adversary can relay or replay messages, or substitute public keys, so that two honest parties compute the same session key but associate it with different peer identities. For example, the adversary can intercept [msg1] from A to B, replace A's identity with C (or vice versa), and forward it to B, causing B to believe the session is with C, while A believes it is with B, but both derive the same key. Thus, the protocol is vulnerable to UKS/identity mis-binding attacks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol does not ensure resistance against replay attacks because the messages do not include explicit session identifiers, timestamps, or nonces that are guaranteed to be fresh and unique per session in a way that prevents replay. For example, msg1 can be replayed by an attacker to B, who may accept the same (na, A, pk(A)) tuple again, as there is no mechanism for B to detect that this message was already processed in a previous session. Similarly, msg2 and msg4 can be replayed if the nonces N, na, nb are reused or not properly tracked, allowing an attacker to trick the recipient into accepting old messages as fresh.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+If the nonces (na, nb) are ever reused by an honest party (e.g., due to poor randomness or replay), then two distinct sessions (with different N or different runs) can end up with the same traffic key g^(na*nb) or g^(nb*na), and the same handshake transcript. The protocol does not bind the session uniquely to fresh nonces or unique session identifiers, so session uniqueness can be violated if nonces are reused.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol does not satisfy channel binding because two sessions with the same transcript (same exchanged messages and values) can have different peer identities or roles due to the lack of explicit binding between the session key derivation (g^(na*nb), g^(nb*na)) and the peer identities/roles. The session keys depend only on the Diffie-Hellman exponents, which could be replayed or swapped by an active adversary, leading to possible identity misbinding (unknown key-share or identity-mismatch attacks). Thus, the same transcript does not guarantee the same view of the session (identities/roles) for both parties.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+<justification> In msg1, A sends "A" (its identity) and "pk(A)" (its static public key) inside the signed and encrypted payload, but also sends "pk(A)" and "g()^na" in the clear. Thus, an adversary observing the network can directly see "pk(A)" and link it to A's identity, violating identity hiding.

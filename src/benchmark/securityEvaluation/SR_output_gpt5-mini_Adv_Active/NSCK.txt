@@ -1,0 +1,141 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol NSCK:
+
+Declarations:
+    senc/2;
+    pre/2
+Types:
+    Agent A,B,S;
+    Number NA,NB,NB2;
+    Data    tagnsck1,tagnsck2,tagnsck3,tagnsck4,tagnsck5,tagnsck6,tagnsck7;
+    Symmetric_key KAB;
+    Function pre;
+    Symmetric_key skAS,skBS,KAB;
+
+Knowledge:
+    A: A, B,S, skAS;
+    B: B, A,S, skBS;
+    S: A, B,S, skAS, skBS;
+
+Public:
+    A,B,S;
+Private:
+    skAS,skBS,KAB;
+Actions:
+    [m1] A -> S (NA)    : tagnsck3 . A . B . NA;
+    [m2] S -> A (KAB)   : senc{ tagnsck6 . NA . B . KAB . senc{ tagnsck4 . KAB . A }skBS }skAS;
+    [m3] A -> B         : senc{ tagnsck2 . KAB . A }skBS;
+    [m4] B -> A (NB)    : senc{ tagnsck1 . NB }KAB;
+    [m5] A -> B         : senc{ tagnsck5 . pre(tagnsck7, NB) }KAB;
+
+Goals:
+    B ->* A : NB;
+
+ChannelKeys:
+    K(A,B): KAB;
+    K(B,A): KAB;
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+S generates KAB and delivers the same KAB to A (in m2,.decryptable under skAS) and to B (ticket in m3, decryptable under skBS); both then encrypt/decrypt messages under KAB (and ChannelKeys state K(A,B)=K(B,A)=KAB), so an honest initiator and responder completing the handshake without modification end up using the same transport key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning: (not provided)
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The session key KAB is created by S and carried (inside m2/m3) encrypted under long‑term/shared keys skAS and skBS. Under the adversary model the attacker can record the run and, after the session ends, learn the long‑term keys skAS or skBS. With those compromised keys the attacker can decrypt the recorded ciphertext(s) to recover KAB and then decrypt the application messages (m4/m5). Hence the protocol does not provide forward secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+If an attacker later learns long-term keys (e.g. skAS or skBS) or otherwise recovers recorded KAB, they can decrypt S->A (m2) to extract the ticket and KAB and replay/forge messages (classic Denning–Sacco replay/key‑compromise). They can replay the ticket as m3 to B or forge ciphertexts under KAB, causing a party to complete the handshake or accept plaintexts claiming to be from the peer even though that peer did not participate.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the adversary learns B’s long-term key skBS (KCI), they can forge the token that S would have sent to B (senc{... KAB . A}skBS) and inject it as message m3. B will accept the provided KAB as authentic and send NB encrypted under that KAB (m4); the attacker (knowing the forged KAB) decrypts NB and can reply with the correct confirmation (m5). Thus with skBS compromised the attacker can impersonate A to B and the authentication goal does not hold.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+Justification / attack (concrete trace + explanation)
+
+Assumption used: the key KAB that S distributes can be replayed / reused between runs (in the model KAB is a named symmetric_key constant). The attacker (M) can ask S for a ticket for (M,B) and replay the inner ticket to B while letting A receive a (different) ticket containing the same KAB — so A and B end up using the same traffic key but attribute it to different peers.
+
+Concrete trace (messages shown in the protocol notation):
+
+1. Honest A -> S (NA):
+   m1: tagnsck3 . A . B . NA
+
+2. S -> A (outer package for A):
+   m2: senc{ tagnsck6 . NA . B . KAB . senc{ tagnsck4 . KAB . A }skBS }skAS
+   (A decrypts with skAS, learns KAB and that S says the peer is B)
+
+(Attacker preparation — obtain a ticket for M with the same KAB)
+3. Attacker M -> S (NM), pretending to be M:
+   m1': tagnsck3 . M . B . NM
+
+4. S -> M (reply to M). The attacker intercepts and extracts the inner ticket for B:
+   m2': senc{ tagnsck6 . NM . B . KAB . senc{ tagnsck4 . KAB . M }skBS }skAS
+   The attacker strips off the outer layer (cannot decrypt it) and keeps the inner ciphertext:
+   ticket_MB := senc{ tagnsck4 . KAB . M }skBS
+
+(Attack: cause B to get ticket_MB while A keeps its own outer)
+5. Attacker -> B :
+   send ticket_MB (as if coming from A)
+
+6. B decrypts ticket_MB with skBS and obtains KAB and the identity M (from the inner plaintext). B believes the peer is M and proceeds with the protocol using KAB:
+   - B -> A: senc{ tagnsck1 . NB }KAB
+   - A -> B: senc{ tagnsck5 . pre(tagnsck7, NB) }KAB
+   (Both sides use the same KAB and complete the session)
+
+Why both accept and why identities differ
+- A accepted because S's outer message (step 2) decrypted to the expected NA and contained KAB and the identity B — A associates KAB with peer B.
+- B accepted because it decrypted the inner ticket (step 6) under its long-term key skBS and obtained KAB and the identity M — B associates KAB with peer M.
+- The same KAB was used by both (KAB is the identical key value distributed/replayed), so the traffic key is identical, but A's view of the peer is B while B's view is M. Thus an Unknown-Key-Share / identity mis-binding is achieved.
+
+Therefore the protocol is not resistant to identity mis-binding / UKS attacks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol's "ticket" (m3: senc{... KAB . A}skBS) contains no freshness (nonce/timestamp) for B, so an adversary can record and replay m3 to B. On replay B will decrypt the ticket, obtain KAB and A, and send m4 (senc{tagnsck1.NB}KAB) — the attacker can relay m4 to A and relay A's m5 back to B, causing B to accept a session based on the replayed ticket. Thus messages (the ticket) can be accepted more than once by a recipient, so replay resistance does not hold.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The session key KAB is generated by S and simply packaged (inside an skAS envelope to A and as an skBS-encrypted blob for B). There is no freshness from B’s side bound into the blob that B receives (no B-nonce or any per-handshake unique value inside the skBS ciphertext), so the ciphertext that delivers KAB to B is replayable. Concretely:
+
+- Session parameters/freshness: A generates NA (fresh for its run). S generates KAB (intended fresh). The skBS-encrypted blob contains only a tag, KAB and A — no B nonce or other responder-unique value.
+- Traffic key derivation: the traffic key is literally KAB chosen by S and delivered to parties; no further per-session key derivation on B’s side binds KAB to a unique transcript.
+- Attack (responder duplication / transcript replay):
+  1. Honest A sends m1 to S (with fresh NA1). S replies m2 containing KAB1 and the inner ciphertext C1 = senc{tagnsck4 . KAB1 . A}skBS.
+  2. A forwards C1 to honest B as m3. B decrypts C1, obtains KAB1, and starts responder session S1 (uses KAB1 to continue m4/m5).
+  3. An active adversary that observed C1 later replays the same m3 (the same skBS ciphertext) to B as if it came from A. B, seeing a valid skBS-encrypted message, will decrypt it and start a new, distinct responder session S2, again using KAB1.
+  4. S1 and S2 are distinct honest responder sessions (separate runs at B) but share the same traffic key KAB1 and have identical handshake transcripts (the same m3, leading to the same subsequent encrypted exchanges).
+- Because the protocol lacks any binding of the delivered KAB to a responder-generated nonce or unique session identifier, honest parties can be made to run multiple distinct sessions that share the same traffic key and transcript by simple replay.
+
+Therefore the protocol does not satisfy Session Uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol does not cryptographically bind the final exchange to the intended peer/instance: A simply uses the KAB supplied by S and then accepts NB and returns pre(tagnsck7,NB) under KAB. An attacker who can replay a previously issued S->A message (or replay/relay the ticket portion) can cause A to reuse an old KAB/ticket from a different run while B (or a different instance) holds a different view — the visible final transcript (ciphertexts under KAB) can be identical while the underlying peer identities/roles or the originating session differ. In short, NB is authenticated only under KAB but that key/ticket is not robustly bound to the specific session/peer, so channel binding can be broken.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The protocol leaks participant identities: message m1 is tagnsck3 . A . B . NA sent in clear, so an eavesdropper learns A and B. (Although tickets and KAB are protected by skAS/skBS/KAB, the explicit A and B in m1 let the adversary infer which long‑term identities take part.)

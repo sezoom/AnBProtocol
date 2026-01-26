@@ -1,0 +1,118 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol BilateralKeyExchange:
+
+Declarations:
+    aenc/2;
+    senc/2;
+    h/1;
+
+Types:
+    Agent 			A, B;
+    Number 			nA, nB;
+    Symmetric_key 	k;
+    Mapping 		pk, sk;
+
+Knowledge:
+    A: A, B, sk(A),pk(A),pk(B);
+    B: A,B, sk(B),pk(B),pk(A);
+
+Public:
+    pk(A), pk(B);
+Private:
+    sk(A),sk(B);
+Actions:
+    [m1] B -> A (nB) 	: aenc{nB.B}pk(A);
+    [m2] A -> B (nA, k) : aenc{h(nB).nA.A.k}pk(B);
+    [m3] B -> A         : senc{h(nA)}k;
+
+Goals:
+    /* A authenticates B on K; */
+    A *->* B: K;
+    k secret between A,B;
+
+ChannelKeys:
+    K(A,B): k;
+    K(B,A): k;
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both honest parties derive and use the same symmetric key k:
+
+- B chooses nonce nB and sends it encrypted under pk(A).
+- A decrypts, obtains nB, and sends aenc{h(nB).nA.A.k}pk(B}, introducing fresh nA and k.
+- B decrypts, learns nA and k, and then uses this same k to send senc{h(nA)}k to A.
+- A verifies h(nA) under the same k it generated.
+
+With no message modification and honest parties, there is a unique k transmitted in m2; both sides use exactly this k as the transport data key, ensuring correctness.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+B’s first message `[m1] B -> A (nB)` is sent without using the traffic key `k` (it is protected only by `pk(A)`), so it is a transport message that is not encrypted under the channel’s traffic key. Under the given Transport-Secrecy requirement (“the transport message of type Data or any term defined as private is sent over that channel”), this violates the condition that all such transported data must be protected with the traffic key `k` when endpoints are honest and the attacker does not initially know `k`.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not have Forward Secrecy.
+
+After the run, the adversary learns both long‑term private keys sk(A) and sk(B). Since message [m2] contains the session key k encrypted only under B’s long‑term public key (aenc{…k}pk(B)), the adversary can use sk(B) to decrypt [m2] and recover k. With k, the adversary can then decrypt [m3] and any application data protected under k. Thus, learning long‑term keys after the session allows reconstructing past session keys and traffic, violating Forward Secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Condition (1) fails: B’s message [m1] is not authenticated to A. An active adversary can intercept [m1], replace B’s identity with X (or start its own run as “X”), and relay the rest of the protocol so that A completes the handshake “with X” even though X never participated in that run.
+
+no  
+Condition (2) fails: the key k is not bound to B’s identity in a way that A can later verify for each plaintext message. An attacker that has compromised k (or mounted a key-substitution attack in higher-level use) can send messages that A will accept as from B over that channel, without B having intentionally sent them.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If B’s long-term private key sk(B) is compromised, the adversary can impersonate A *to B* as follows: after obtaining nB from [m1], the adversary forges [m2] using sk(B), choosing any k they like and any nA, and sending aenc{h(nB).nA.A.k}pk(B) to B. B will accept k as if it came from A, even though A never participated. Thus the protocol is not resistant to KCI for the recipient role B.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is vulnerable to identity mis-binding / unknown key-share attacks.
+
+<justification>
+Session key k is chosen solely by A and sent under B’s public key without binding A’s intended peer identity to the key or to nA in a way that B can verify. In message m2, A sends:
+  aenc{ h(nB). nA. A. k }pk(B)
+but B does not check that the “A” inside this ciphertext matches the actual entity it thinks it is talking to, nor is B’s own identity inside the encrypted block. An active adversary can relay or redirect m2 so that:
+
+1. One honest party (say A) believes k is shared with B.
+2. Another honest party (say C) is induced (via a modified message flow under pk(C)) to accept the same k while believing it is shared with some different peer identity.
+
+Because neither side has a cryptographically enforced, mutually consistent binding between {k, nonces} and both parties’ identities/roles, the adversary can cause two honest parties to hold the same key but disagree on with whom it is shared, violating resistance to UKS.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+An attacker can replay message [m3] senc{h(nA)}k from an old run after compromising k via key corruption, causing A to accept it again as fresh in a new session that reuses the same nA and k, violating the “at most once” acceptance requirement.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The traffic key `k` is chosen and sent entirely by A and is not cryptographically derived from the nonces or any session-unique value. A can honestly start two different initiator sessions (e.g., with different fresh `nA`, different `nB` from B, or even different peers) but reuse the same symmetric key `k` in both `[m2]` messages. Because `k` is not bound to a specific `(nA,nB)` pair via a key derivation function, nothing in the protocol prevents multiple distinct sessions from ending with the same traffic key, violating the session uniqueness requirement.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol lacks identities and roles in the final message authenticated under the session key. In runs with the same message sequence and values (nA, nB, k) but different peer bindings (e.g., A talks to the adversary instead of B, or two concurrent interleaved runs), both sides can derive the same k and identical transcripts, yet disagree on the peer identity/role. Hence, the same final session transcript does not guarantee the same view of the session, violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+B’s identity is sent in the clear inside message [m1] as `aenc{nB.B}pk(A)`, so an observer who later learns pk(A)’s matching private key (or otherwise decrypts) can link the recorded session to B’s static identity.

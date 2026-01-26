@@ -1,0 +1,105 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol Four:
+
+Declarations:
+    g/0;
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number x, y, N1, N2;
+
+Knowledge:
+    A: A,B, g();
+    B: A,B,g();
+
+Public:
+    g(),A,B;
+
+Private:
+
+Actions:
+    [m1] A -> B (x, N1) : g()^x . N1;
+    [m2] B -> A (y, N2) : g()^y . senc{N1}(g()^x)^y . N2;
+    [m3] A -> B         : senc{N2}(g()^y)^x;
+
+Goals:
+    A ->* B : N1
+    B ->* A : N2
+    (g()^x)^y secret between A,B;
+
+ChannelKeys:
+    K(B,A) = (g()^x)^y;
+    K(A,B) = (g()^y)^x;
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+With no message modification and honest parties, both compute the same DH shared secret: \((g^x)^y = g^{xy} = (g^y)^x\). The protocol binds \(x\) and \(y\) via the nonce-encrypted messages (B proves knowledge of \(g^{xy}\) by encrypting \(N1\) under it; A proves knowledge of \(g^{xy}\) by encrypting \(N2\) under it), so they end up using the same transport data key on both sides.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic key is the Diffie–Hellman shared secret \(K=(g^x)^y=(g^y)^x\), which is also the declared channel key \(K(B,A)\) and \(K(A,B)\). The transport messages of type Data/private here are the encrypted payloads: in \([m2]\) the term \(\text{senc}\{N1\}_{(g^x)^y}\) and in \([m3]\) the term \(\text{senc}\{N2\}_{(g^y)^x}\), carrying the private nonces \(N1\) and \(N2\).
+
+Transport-Secrecy does not hold because \(g^x\) and \(g^y\) are sent in clear in \([m1]\) and \([m2]\) with no authentication. Under a Dolev–Yao active adversary, the attacker can mount a man-in-the-middle by replacing \(g^x\) and/or \(g^y\) with attacker-chosen DH values, causing A and B to derive keys shared with the attacker (e.g., \(g^{xa}\), \(g^{ay}\)) instead of with each other. Then the attacker learns the resulting traffic key(s) and can decrypt \(\text{senc}\{N1\}(\cdot)\) and \(\text{senc}\{N2\}(\cdot)\), violating secrecy even though the attacker did not initially know the intended key \((g^x)^y\).
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+Because after the session the adversary learns all static private keys and any pre-shared keys, but the protocol’s application-data encryption keys are the session DH key \((g^x)^y\). The adversary can record \(g^x\) and \(g^y\) from the transcript, yet without learning either ephemeral exponent \(x\) or \(y\) (and with no long-term key that helps compute the DH shared secret), they cannot derive \((g^x)^y\) and thus cannot decrypt `senc{N1}(g^x)^y` or `senc{N2}(g^y)^x`.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+[m1] is unauthenticated, so an active adversary can run two parallel sessions and relay/translate values to mount a classic Diffie–Hellman MITM: A completes believing the peer is B while actually sharing a key with the adversary (and similarly for B). Then the adversary can also inject/alter ciphertexts under the respective keys, so “if A accepts a plaintext claiming to be from B then B intentionally sent it on that channel” fails.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If B’s long-term key is compromised (the attacker learns B’s private DH exponent `y`), the attacker can impersonate A to B: choose `x*`, send `[m1] g^x* . N1*` to B, compute the session key `K = (g^x*)^y` using the compromised `y`, and then decrypt `senc{N1*}(g^x*)^y` from `[m2]` to learn `N2`. The attacker can then complete `[m3]` by sending `senc{N2}(g^y)^{x*}` (which equals `senc{N2} K`). Thus B accepts as if talking to A, so the protocol is not KCI-resistant.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The traffic key is computed as the unauthenticated DH shared secret \((g^x)^y = (g^y)^x\), using only the two ephemeral exponents \(x\) and \(y\); it is not bound to identities/roles (A/B) or transcript data (no signatures, no MAC over identities), and the encryptions use that DH key but do not authenticate the peer identity.
+
+Concrete UKS trace (A and B honest, adversary M active):
+1. A → M(B): \(g^x, N1\)  (A intends peer = B)
+2. M → B (as “A”): \(g^x, N1\)  (B believes peer = A)
+3. B → M(A): \(g^y, \; \text{senc}_{(g^x)^y}(N1), \; N2\)  (B completes and associates key with A)
+4. M → A (as “B”): \(g^y, \; \text{senc}_{(g^x)^y}(N1), \; N2\)  (A completes and associates same key with B)
+5. A → M(B): \(\text{senc}_{(g^y)^x}(N2)\)
+6. M → B (as “A”): \(\text{senc}_{(g^y)^x}(N2)\)
+
+Both accept because each side can compute the same DH key and decrypt the expected nonce ciphertexts, but neither message ever cryptographically binds the DH key to the peer identity/role; the adversary can relay messages while presenting different peer identities to each endpoint (UKS/identity mis-binding).
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+B can be replayed **m1** `g^x . N1` from an old run. Since B has no freshness check for `(x,N1)` and will respond with **m2** again, B “accepts” the replayed message as a new session start. Likewise, **m3** can be replayed to B after B has sent an **m2** with the same `N2` value (if `N2` is not guaranteed unique), since m3 carries no session identifier beyond `N2`.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+An honest initiator session can be forced to reuse the same traffic key and transcript by replay. In [m1], A sends `g^x . N1`. The adversary records this and replays the exact same `[m1]` to B multiple times. Since B’s responder session state is keyed off received inputs, B will start two distinct responder sessions that both see the same `g^x` and `N1`, choose fresh `y1,N2_1` and `y2,N2_2`, and compute two different traffic keys `K1=(g^x)^{y1}` and `K2=(g^x)^{y2}`—so responder traffic keys differ. But session uniqueness also requires handshake transcript uniqueness: each replayed run produces a distinct transcript only if B’s `[m2]` differs (it does, due to fresh `y,N2`). However, the initiator side can be merged: the adversary can block one `[m2]` and deliver the other, making A’s *single* initiator session ambiguous while B has multiple responder sessions corresponding to the same `[m1]`. This violates the “at most one honest responder session corresponding to a given initiator message/partial transcript,” i.e., allows session duplication/merging initiated by replay of `[m1]` because there is no session identifier/binding in `[m1]` beyond `N1` (which is replayed) and no mechanism for B to detect replays of `(g^x,N1)`.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+Channel binding fails: the transcript does not bind peer identities/roles to the derived key. An active adversary can run two concurrent sessions where A thinks it is talking to B and B thinks it is talking to A, while forwarding the same DH values \(g^x, g^y\) and nonces \(N1, N2\) between them. Since the key is only \((g^x)^y\) and no identity is authenticated in the key derivation or messages, both sessions can end with the same final transcript but different “views” (who the peer is / which session is which), violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+A and B’s static identities are sent in the clear in the network-visible direction fields of every message (“A -> B”, “B -> A”), so an eavesdropping active adversary can directly infer which long-term identities are participating in the session without knowing any private keys.

@@ -1,0 +1,85 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 4
+Goals violated (no)    : 6
+Success rate           : 40.0% yes / 60.0% no
+========================================
+
+Protocol ISO_twopass_mutual_CCF_CORRECTED:
+
+Declarations:
+    mac/2;
+
+Types:
+    Agent A,B;
+    Number NA,NB,Text1,Text3,tag,tagISOTMCCF1,tagISOTMCCF2;
+    Symmetric_key skAB;
+    Function mac;
+
+Knowledge:
+    A: A, B,skAB;
+    B: B, A,skAB;
+
+Public:
+    A,B;
+Private:
+    skAB;
+Actions:
+    [m1] A -> B (NA) : mac{tagISOTMCCF1. NA. B. Text1. tag}skAB . NA . B . Text1;
+    [m2] B -> A (NB) : mac{tagISOTMCCF2. NB. A. Text3}skAB . NB . A . Text3;
+
+Goals:
+    B ->* A : Text1;
+    A ->* B : Text3;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning: (not provided)
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic key is skAB (declared Private). The transport messages are Text1 (in m1) and Text3 (in m2). In both messages the MAC is sent alongside the clear fields NA, B, Text1 and NB, A, Text3 (the dots denote concatenation), so Text1 and Text3 are transmitted in plaintext. A MAC gives integrity/authentication but not confidentiality, so an active Dolev–Yao adversary observing the network immediately learns Text1 and Text3 despite not knowing skAB. Therefore Transport‑Secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol sends Text1 and Text3 as plaintext (only a MAC over them is appended). A Dolev–Yao adversary who controls the network can record those plaintexts during the run, and learning the long‑term/shared key skAB after the session does not prevent reconstruction (indeed the MAC provides integrity/authentication but no confidentiality). Thus forward secrecy (that compromised long‑term keys cannot reveal past application data) does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+m2’s MAC does not include A’s nonce NA (or any session identifier from m1), so replies are not bound to the initiator’s run. An active attacker can record a valid earlier m2 and replay it to A; A will verify the MAC and accept Text3 while B did not participate in that handshake. Similarly m1 can be replayed to B so B accepts Text1 from A for a different/old session. Thus the protocol fails the mutual-authentication requirement (missing freshness/session-binding in m2).
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the recipient's long-term symmetric key skAB is compromised (e.g. B is corrupted), the attacker can compute valid MACs under skAB. The attacker can forge message m1 (pick NA, Text1, compute mac{tagISOTMCCF1. NA. B. Text1. tag}skAB and send NA.B.Text1 plus that MAC) and B will verify the MAC and accept Text1 as from A. (Similarly, compromising A's skAB lets the attacker impersonate B to A.) This shows the protocol is not KCI-resistant.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol messages are only authenticated (MACed) but not tied to a recipient-generated freshness value or to a session state that the recipient checks. An attacker who records a valid m1 (mac{tagISOTMCCF1, NA, B, Text1}skAB . NA . B . Text1) can replay the identical message later to B; B will verify the MAC (it knows skAB and sees its identity B) and accept Text1 again because there is no check that NA is fresh or unused. The same applies to m2 replayed to A. The tags prevent type confusion but do not prevent replay.
+
+---8: Session Uniqueness ---
+Result: yes
+Reasoning: (not provided)
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Both protocol messages carry agent identifiers in the clear: m1 contains "B" (as part of NA . B . Text1) and m2 contains "A" (NB . A . Text3). The MAC over those fields does not hide them, and the attacker can read the plaintext identities without any long-term key. Hence an observer of the session can learn the participating static identities.

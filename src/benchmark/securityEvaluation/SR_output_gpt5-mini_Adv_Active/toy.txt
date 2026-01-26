@@ -1,0 +1,105 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol Simple-Nonce-KDF:
+
+Declarations:
+    senc/2;
+    kdf/2;
+
+Types:
+    Agent A,B;
+    Number NA,NB;
+    Data tagACK;
+    Function kdf;
+
+Knowledge:
+    A:  A, B;
+    B  : A, B;
+
+Public:
+A,B;
+Private:
+
+Actions:
+    [step1] A -> B (NA) : NA;
+    [step2] B   -> A (NB): NB;
+    [step3] A -> B       : senc{ tagACK }kdf(NA, NB);
+
+Goals:
+
+
+ChannelKeys:
+    K(A,B): kdf(NA,NB);
+    K(B,A): kdf(NA,NB);
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Because A sends NA and B replies NB and both parties are specified to use K = kdf(NA,NB) (same function and same argument order). If A and B are honest and messages are not modified then each sees the same NA and NB and so derives the identical transport key. (More generally, a pre-shared key scheme also yields the same key on both sides only if both endpoints are configured to use the same PSK; mismatched ordering of kdf arguments or message modification would break correctness.)
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+Messages: NA (step1), NB (step2), and senc{tagACK}kdf(NA,NB) (step3). Traffic key: kdf(NA,NB).
+
+Justification: Under the Dolev–Yao active adversary the attacker controls the network and sees NA and NB sent in clear in steps 1–2. kdf is a public function in the term algebra, so the attacker can compute kdf(NA,NB) from the observed nonces and thus obtain the traffic key and decrypt senc{tagACK}kdf(NA,NB). Therefore transport secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The session key is K = kdf(NA,NB) and both nonces NA and NB are sent in the clear (steps 1–2). A Dolev–Yao adversary who controls the network sees NA and NB and can compute kdf(NA,NB), so it can decrypt recorded application data. Forward secrecy fails (compromise of long-term keys is irrelevant because the session key is derivable from public nonces).
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+An active adversary can read and inject the clear nonces and so compute kdf(NA,NB) without the honest peer. Example attack: M intercepts A->B (NA), learns NA, sends a chosen NB_M to A pretending to be B; A sends senc{tagACK} keyed with kdf(NA,NB_M) and M (knowing NA and NB_M) decrypts it — A completes believing it talked to B though B never participated. Similarly, M can intercept NA and NB (or choose NB) and forge/send the encrypted tagACK to B, so B may accept a message "from A" that A never sent. The protocol lacks authenticated binding of nonces to identities, so mutual authentication fails.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+An active attacker observing the network learns NA (step1) and NB (step2). kdf is a public function, so the attacker can compute kdf(NA,NB) and then send senc{tagACK}kdf(NA,NB) to B (or replay it). B will accept this as coming from A. Thus B can be impersonated (even without any long‑term key compromise).
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+Attacker can mount an unknown-key-share by relaying nonces so both honest parties derive the same kdf(NA,NB) but bind it to different peer identities. The KDF input is only (NA,NB) — no identities or role tags — so the network adversary can swap/source-tag messages.
+
+Concrete trace (M = adversary):
+1. A -> M (intercept): NA          (A thinks it sent NA to B)
+2. M -> B: NA                      (B thinks it received NA from M)
+3. B -> M: NB
+4. M -> A: NB                      (A thinks it received NB from B)
+5. A -> M: senc{tagACK}kdf(NA,NB)
+6. M -> B: senc{tagACK}kdf(NA,NB)
+
+Result: A computes K = kdf(NA,NB) and believes it shares K with B (it saw NB "from B"). B computes K = kdf(NA,NB) and believes it shares K with M (it saw NA "from M"). The final encrypted tag decrypts correctly at both ends so both complete the session. But B’s view of its peer (M) ≠ A (so identity mis‑binding occurs).
+
+Because identities/roles are not included in the KDF or authenticated in the protocol messages, the protocol is not resistant to UKS/identity mis‑binding.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The ACK (step3) is encrypted under K = kdf(NA,NB), but NA and NB are sent in the clear and kdf is a public function in the model. An active attacker who records a session learns NA and NB and thus can (a) replay the recorded ciphertext or (b) recompute K and forge a fresh senc{tagACK}K and send it to the honest recipient. There is no per-message/session identifier or freshness token inside the encrypted payload to prevent acceptance of a replay/forgery; only if nonces are never exposed or never reused (or keys later remain secret) would this be prevented.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+An active network attacker can induce nonce reuse / replay so two honest logical sessions end up with the same (NA,NB) pair and thus the same traffic key kdf(NA,NB). Example attack (plausible in real implementations and allowed by the Dolev–Yao model): A sends NA (session S1) and the attacker blocks B→A so A times out and starts a new logical initiator session S2 reusing the same NA (retransmission or buggy reuse). B receives the duplicate NA and (typical, practical behavior) reuses the same NB it previously generated for that NA (or otherwise treats the duplicate as the same handshake), returns NB, and when A receives NB it completes both S1 and S2 using the same key kdf(NA,NB) and the same transcript (NA,NB, encrypted ACK). The protocol has no session identifiers or binding to prevent such retransmission/ replay reuse, so Session Uniqueness is violated.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The KDF and the final ciphertext are derived only from NA and NB and do not include party identities or roles. An attacker can replay/relay a recorded run (NA, NB, senc{tagACK}kdf(NA,NB)) to create another session with the same transcript but involving different peers/roles, so identical transcripts do not guarantee the same view (peer identities) — channel binding fails.
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning: (not provided)

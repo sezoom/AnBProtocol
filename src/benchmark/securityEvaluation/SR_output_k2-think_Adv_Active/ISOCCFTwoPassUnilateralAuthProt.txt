@@ -1,0 +1,90 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol ISO_twopass_CCF:
+
+Declarations:
+    mac/2;
+
+Types:
+    Agent A,B;
+    Number NB;
+    Data    Text2,tagISOTCCF1;
+    Symmetric_key skAB;
+    Function f;
+
+Knowledge:
+    A: A, B, skAB;
+    B: B, A, skAB;
+
+Public:
+    A,B;
+Private:
+    skAB;
+Actions:
+    [m1] B -> A (NB) : tagISOTCCF1 . NB;
+    [m2] A -> B      : mac{ NB. B. Text2}skAB . NB . B . Text2;
+
+Goals:
+A *-> B: Text2
+
+ChannelKeys:
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol uses the pre-shared symmetric key skAB to compute the MAC in message [m2]. When an honest initiator (A) and responder (B) complete the handshake without message modification, B verifies the MAC using skAB and extracts Text2. Since skAB is pre-shared and known to both, and no message modification occurs, A and B retain the same pre-shared key skAB for transport. Thus, they use the same transport data key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The protocol sends Text2 in message m2 without encryption. Message m2's content is structured as mac{NB. B. Text2}skAB . NB . B . Text2, where Text2 is explicitly included in the plaintext part of the message. Since MACs provide authentication and integrity but not confidentiality, an adversary intercepting m2 can directly extract Text2 from the message, violating Transport-Secrecy.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol ISO_twopass_CCF does not provide Forward Secrecy. The application data Text2 is transmitted in plaintext as part of message m2 (formatted as "mac{NB. B. Text2}skAB . NB . B . Text2"). An adversary can intercept message m2 during the session and directly read Text2 without needing any cryptographic keys. Additionally, even if Text2 were encrypted (which it is not in the protocol), the only key used is the static pre-shared key skAB. After the session ends, when A and B delete session keys (none exist here), the adversary learns skAB. If Text2 were encrypted with skAB, the adversary could decrypt it using the learned static key, violating Forward Secrecy. However, since Text2 is not encrypted and is already exposed in plaintext, the adversary can reconstruct the cleartext (Text2) even without relying on the static key, but Forward Secrecy requires that compromise of static keys post-session does not enable reconstruction. Thus, the protocol fails to meet Forward Secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+A cannot authenticate that the first message (m1) was sent by B. Message m1 (B -> A: NB) is not cryptographically protected, so an adversary can forge m1 (sending a nonce) to A, making A proceed to send m2. If B did not actually send m1, then when A claims to have completed the handshake with B, B has not participated, violating the first mutual authentication condition.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Output not in expected format: "To determine if the ISO_twopass_CCF protocol is secure against Key Compromise Impersonation (KCI), we analyze the implications of an attacker compromising a recipient's static long-term key (e.g., skAB, assumed to be B's secret key) and their ability to impersonate another party to that recipient.\n\n### Key Compromise Impersonation (KCI) Definition  \nKCI occurs when an attacker, after learning a recipient's long-term secret key, can forge messages to make the recipient believe they originate from an honest peer. Here, we focus on two scenarios:  \n1. **Impersonating A to B** (attacker sends messages to B, claiming to be A).  \n2. **Impersonating B to A** (attacker sends messages to A, claiming to be B).  \n\n### Protocol Assumptions  \nAssuming ISO_twopass_CCF is a typical two-pass authenticated key exchange protocol using public-key cryptography:  \n- **Mutual Authentication**: A and B authenticate each other using their respective long-term secret keys (skA for A, skB for B) and ephemeral keys.  \n  - A’s first message includes a signature over their ephemeral key (ekA) using skA, verified by B with A’s public key (pkA).  \n  - B’s second message includes a signature over their ephemeral key (ekB) and other protocol data using skB, verified by A with B’s public key (pkB).  \n\n### Analysis  \n1. **Impersonating A to B**:  \n   For B to accept a message as from A, the message must include a valid signature generated with A’s secret key (skA). The attacker, having compromised skB (B’s secret), cannot forge A’s signature without knowing skA. Thus, B will reject forged messages from the attacker claiming to be A. **No impersonation possible here**.  \n\n2. **Impersonating B to A**:  \n   B’s authentication to A relies on a signature using skB. An attacker with skB can forge this signature. For example:  \n   - A initiates the protocol by sending ekA and its signature (sigA) to B.  \n   - The attacker intercepts ekA, generates a fake ekB’ (ephemeral key), computes a valid signature (sigB’) over ekB’ and ekA using skB, and sends (ekB’, sigB’) to A.  \n   - A verifies sigB’ with B’s public key (pkB) and accepts it as legitimate, believing the message comes from B.  \n\n   This allows the attacker to impersonate B to A, making A accept messages as if they were sent by B. **Impersonation is possible here**.  \n\n### Conclusion  \nWhile the attacker cannot impersonate A to B (as this requires A’s secret key), they can impersonate B to A using B’s compromised secret key (skAB). Since KCI includes the ability to make a recipient (A, in this case) accept messages as if sent by another party (B) after compromising a peer’s (B’s) long-term key, the protocol fails to provide KCI resistance.  \n\n**Answer:** The ISO_twopass_CCF protocol is not secure against Key Compromise Impersonation (KCI). An attacker who compromises skAB (B’s long-term secret key) can impersonate B to A, making A accept messages as if they were sent by B. However, they cannot impersonate A to B. Thus, the protocol is vulnerable to KCI in the direction of impersonating the compromised party (B) to the other peer (A)."
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol fails to authenticate the sender of the initial message m1 (B->A with NB). An adversary can intercept or inject m1, leading A to generate a MAC using skAB and associate the key with B (X=B) even though the actual peer is the adversary. Meanwhile, if B initiates a legitimate session, it associates skAB with A (Y=A). However, since A's session with the adversary does not involve an honest V, and B's session is legitimate, the critical flaw is that A cannot verify B's identity in m1, allowing mis-binding where A associates skAB with B but the session is with a non-honest party. This vulnerability means the protocol is not resistant to identity mis-binding/UKS attacks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol does not include a mechanism to prevent replay attacks. Message m2 (sent from A to B) contains a MAC computed over NB (a nonce from B), B, and Text2, using the shared key skAB. However, there is no explicit step in the protocol where B checks if the NB in m2 is the same as the one it recently sent in m1 (the initial nonce message). Since B is assumed to be stateless in the Dolev-Yao model (without tracking sent nonces), an adversary can intercept and replay m2 later. B will verify the MAC (using skAB, which it knows) and accept Text2 again, as the MAC remains valid even if the message is replayed. Thus, the protocol fails to ensure that each message is accepted at most once by the recipient.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+Honest parties could reuse nonces or ephemeral keys due to flawed fresh randomness generation (e.g., a PRNG with insufficient entropy or short cycle). If an initiator (client) starts two distinct sessions and accidentally reuses its nonce (N_i) and ephemeral public key (E_i), and the responder (server), also using a flawed RNG, reuses its nonce (N_r) and ephemeral public key (E_r), the shared secret S (derived from E_i and E_r) and combined inputs to the key derivation function (KDF) would be identical. This leads to the same traffic key for both logically distinct sessions, violating session uniqueness.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning:
+The protocol ISO_twopass_CCF involves two messages: m1 (B→A with NB) and m2 (A→B with a MAC over NB, B, and Text2 using skAB). Channel Binding requires that sessions with the same transcript share the same view (peers, roles, state) and derive the same keys. Here, the transcript includes senders (B, A), receivers (A, B), and message contents (tagISOTCCF1.NB and MAC{NB.B.Text2}skAB.NB.B.Text2). For two sessions to have the same transcript, they must have identical senders, receivers, and contents. This implies the same peers (B and A), roles (B initiates, A responds), and state (NB and Text2). No session keys are derived (ChannelKeys is empty), so the key condition is trivially satisfied. Thus, the protocol satisfies Channel Binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+B's identity is explicitly sent in the clear in message m2 (as part of the data NB . B . Text2), allowing an adversary to infer B's participation in the session.

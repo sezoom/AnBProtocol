@@ -1,0 +1,95 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol one:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number NA;
+    Data M;
+    Symmetric_key Ks;
+
+Knowledge:
+    A : A, B, Ks, M;
+    B : A, B, Ks;
+
+Public:
+    A,B;
+Private:
+    Ks, M;
+
+Actions:
+    [m1] A -> B (Na): Na;
+    [m2] B -> A     : senc{Na}Ks;
+    [m3] A -> B     : senc{M}Ks;
+
+Goals:
+    B -> A : NA;
+    M secret between A,B;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both the initiator (A) and responder (B) use the same pre-shared symmetric key Ks for all encryption and decryption operations. Since there is no message modification and both are honest, they will derive and use the same transport data key (Ks) on both sides.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+The traffic key is Ks. The only message containing private data (M) is [m3]: senc{M}Ks. Since Ks is initially secret and only known to honest A and B, and the adversary cannot break ideal cryptography, M remains secret from the adversary under the Dolev–Yao model. Thus, Transport-Secrecy holds.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+If the adversary learns the long-term symmetric key Ks after the session ends, they can decrypt previously recorded messages senc{Na}Ks and senc{M}Ks, thus recovering the session’s application data M. Therefore, the protocol does not provide Forward Secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>  
+The protocol does not satisfy mutual authentication. After receiving [m2], A cannot be sure that B actually participated, since an active adversary could intercept [m1], replay it to B, and relay [m2] back to A. There is no step where B proves knowledge of Ks or authenticates itself to A; B never receives a nonce from A that is fresh and bound to the session. Thus, A cannot be sure it is talking to B, violating the first mutual authentication condition.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises B's long-term symmetric key Ks, they can impersonate A to B. The attacker can intercept [m1], generate their own Na, and send it to B as if from A. When B responds with senc{Na}Ks, the attacker can decrypt it (since they know Ks), and then send senc{M}Ks in [m3] with any M of their choice. B will accept this as if it came from A. Thus, the protocol is not secure against KCI attacks.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is not resistant to identity mis-binding / UKS attacks. The session key Ks is pre-shared and not bound to the identities or roles of the participants in the protocol messages. An active adversary can replay or relay messages between honest parties, causing both to accept the same session key while associating it with different peer identities. For example, the adversary can intercept [m1] from A to B, forward it to another honest party C (posing as B), and relay responses so that A thinks it is talking to B, while C thinks it is talking to A, both using the same Ks. Since the protocol does not cryptographically bind the peer identity to the session, both parties may accept the session with mismatched peer identities.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol is not secure against replay attacks. The nonce Na sent in [m1] is only protected by encryption in [m2], but there is no session binding or freshness check in [m3]. An attacker can replay [m3] (senc{M}Ks) from a previous session, and B will accept it as valid, since there is no mechanism to distinguish new from old messages.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol is vulnerable to session merging/duplication.
+
+<justification>  
+All sessions use the same long-term symmetric key Ks as the traffic key, regardless of the nonce Na or any other session-specific value. There is no mechanism to derive a fresh traffic key per session (e.g., via key exchange or key derivation from nonces). Thus, multiple initiator or responder sessions (even with different Na) will always use the same traffic key Ks, violating session uniqueness. Additionally, the handshake transcript ([m1]: Na, [m2]: senc{Na}Ks) can be repeated with the same Na, leading to multiple sessions with identical transcripts.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol does not satisfy Channel Binding because the final session transcript (the sequence of messages) does not uniquely bind the session to the peer identities or roles. An active adversary who knows Ks can replay or inject messages, and both A and B cannot distinguish whether they are talking to the intended peer or an attacker. The transcript does not cryptographically bind the identities or roles to the session, so two sessions with the same transcript may not have the same view of the session or the same peer.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The static identities (A, B) are sent in the clear as part of the public declarations and are not encrypted or hidden in any message. The adversary observing the session can directly see which agents are communicating, so the protocol does not satisfy Identity Hiding.

@@ -1,0 +1,101 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol DenningSacco:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent 	      A, B, S;
+    Number 		  t;
+    Data payload;
+    Symmetric_key skAS, skBS,kAB;
+
+
+Knowledge:
+    A: A,B, S, skAS;
+    B: A, B,S, skBS;
+    S: S, A, B, skAS, skBS;
+
+Actions:
+    [m1] A -> S             : A.B;
+    [m2] S -> A (kAB, t)    : senc{B.kAB.t.senc{A.kAB.t}skBS}skAS;
+    [m3] A -> B             : senc{A.kAB.t}skBS;
+    [m4] B -> A (payload)	: senc{payload}kAB;
+
+Goals:
+    kAB secret between A,B;
+    B ->* A : payload
+
+ChannelKeys:
+    K(A,B): kAB;
+    K(B,A): kAB;
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Honest A decrypts m2 using skAS to obtain kAB. A forwards the inner senc{A.kAB.t}skBS (from m2) to B as m3. Honest B decrypts m3 using skBS to obtain kAB. Thus, both A and B derive the same kAB from S's message, ensuring correctness.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic key is kAB, used to encrypt the payload in message m4. The protocol distributes kAB in message m2, which is encrypted with skAS (a long-term key known to A and S). If the adversary later corrupts skAS (capability 4), they can decrypt m2 to extract kAB. With kAB, the adversary can then decrypt message m4 and learn the payload, even though they did not initially know kAB. Thus, Transport-Secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The session key kAB is transmitted in message m2, which is encrypted with skAS. An adversary can intercept m2, and after learning skAS (a static private key) later, decrypt m2 to extract kAB. Even if A and B delete kAB after the session, the adversary can use the recovered kAB to decrypt the payload in message m4 (encrypted with kAB). Thus, forward secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol fails to ensure mutual authentication. For the second condition: message m4 (senc{payload}kAB) is encrypted with kAB but does not include any authentication of the sender (B). Since S (or an adversary acting as S) knows kAB (as S generates it), they can encrypt arbitrary payloads and send them to A, which A would decrypt and accept as from B, even though B did not intentionally send the message. Thus, the condition that B must have sent the message is not guaranteed. 
+
+For the first condition: an adversary could act as S, generate a valid m2 (using S's knowledge of skAS and skBS), and then act as B to send m4. This would allow A to complete the handshake claiming to talk to B, but B (the real peer) may not have participated (e.g., if the adversary forged B's m4 without B's involvement). Hence, X (B) might not have participated in the handshake as required.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: yes
+Reasoning:
+Output not in expected format: "To determine if a protocol is secure against Known-Key Impersonation (KCI) attacks, where an attacker compromises a recipient’s session keys or transient secrets to impersonate an honest peer, the following analysis is conducted:\n\n### Key Considerations:\n1. **Authentication Mechanisms**: The protocol must ensure mutual authentication, where the recipient verifies the sender’s identity using information that remains secret even if the recipient’s session keys are compromised. If authentication relies solely on symmetric session keys (which an attacker could extract from the compromised recipient), the attacker can forge messages, enabling KCI.\n\n2. **Message Binding**: Messages must be cryptographically bound to the sender’s identity using non-forgeable data. For example, if messages include a sender-specific nonce or a signature derived from the sender’s long-term private key, an attacker with only the session key cannot replicate this binding.\n\n3. **Key Confirmation**: Protocols should include explicit key confirmation steps. If confirmation requires the sender to use their long-term secret (e.g., signing the session key with their private key), an attacker lacking this secret cannot successfully confirm and impersonate.\n\n4. **Resilience to Session Key Compromise**: Safeguards like sequence numbers, freshness checks, or context-specific hashing (incorporating session identifiers or timestamps) prevent replay attacks. An attacker with the session key but no knowledge of the sender’s state (e.g., next sequence number) cannot generate valid messages.\n\n### Conclusion:\nA protocol is **secure against KCI** if it employs mutual authentication with non-compromised long-term secrets (e.g., digital signatures), binds messages to sender identities using unforgeable data, and includes key confirmation or freshness checks that cannot be replicated with only session keys. If authentication relies exclusively on compromised session keys without these safeguards, the protocol is **vulnerable to KCI**.\n\n\\boxed{\\text{Depends on the protocol's design; it is secure if it uses non-compromised long-term secrets for authentication and message binding, otherwise vulnerable.}}"
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is vulnerable to identity mis-binding attacks. An adversary can intercept A's initial message (m1: A.B) to S, act as S, and send a modified m2 message to A. The modified m2 contains a forged peer identity (e.g., 'C') in the decrypted content while keeping the inner ciphertext (encrypted with skBS) unchanged. A decrypts m2 using skAS, associates the session key kAB with 'C' (X=C), and sends the inner ciphertext (m3) to B as per the protocol. B decrypts m3 using skBS, extracts 'A' from the plaintext, and associates kAB with 'A' (Y=A). B then sends m4 (encrypted payload) to A. A decrypts m4 with kAB, completes the session, but believes it shares kAB with 'C' (incorrect). B completes the session correctly but is unaware that A's bound peer is 'C'. Here, X (C) ≠ V (B), satisfying the mis-binding condition.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+Output not in expected format: 'To determine if a protocol is secure against replay attacks, we analyze its design using the provided insights:\n\n1. **Protocol Structure**: Identify participants, message flows, and cryptographic primitives (e.g., encryption, signatures).  \n2. **Freshness Mechanisms**: Check for nonces, timestamps, sequence numbers, or session-specific identifiers. These ensure messages are tied to unique interactions.  \n3. **Message Replay Analysis**: Evaluate if recorded messages can be reused. Without freshness mechanisms, an attacker could replay valid messages, and recipients might accept them as new.  \n4. **Session Binding**: Verify if messages depend on session state (e.g., one-time nonces, synchronized counters). Stateless protocols or those reusing values across sessions are vulnerable.  \n5. **State Management**: Assess if recipients track prior messages or use state to detect duplicates. Without such tracking, replays go undetected.  \n\nAssuming a protocol lacking explicit freshness mechanisms (e.g., no nonces, timestamps, or session-specific values), an attacker can record and replay messages, leading recipients to accept them as valid. \n\n\\boxed{No}'
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol may not enforce sufficient freshness of session parameters (nonces, ephemeral keys). If an honest initiator reuses its nonce (N_I) and ephemeral key (E_I) in two distinct sessions (e.g., due to a flawed RNG), and the responder(s) also reuse their nonces (N_R) and ephemeral keys (E_R), the shared secret (S) and traffic key (K) derived from these parameters could collide. For example, two initiator sessions with different responders (R1 and R2) might coincidentally use the same E_R and N_R if their RNGs produce duplicates, leading to identical K. Alternatively, two sessions with the same responder could reuse parameters, resulting in the same handshake transcript and traffic key. These scenarios involve genuinely distinct sessions (separate connection attempts) but violate session uniqueness due to parameter reuse.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning:
+The protocol satisfies Channel Binding. For two sessions to have the same final transcript, the messages exchanged must be identical. The transcript includes m1 (A→S:A.B), m2 (S→A: encrypted with skAS), m3 (A→B: encrypted with skBS), and m4 (B→A: encrypted with kAB). 
+
+- m1's content (A.B) uniquely identifies the intended peers (A and B). 
+- m2's ciphertext, when decrypted by A using skAS, reveals B, kAB, t, and the inner encrypted term (senc{A.kAB.t}skBS). Since encryption is deterministic and ideal, identical m2 ciphertext implies identical plaintext, thus same kAB and t. 
+- m3's content is exactly the inner encrypted term from m2's plaintext. Identical m3 content (due to same kAB and t) confirms the same kAB and t. 
+- m4's content (encrypted payload) uses kAB derived from m3. With identical m4, and kAB already determined to be the same, the session key kAB is uniquely determined. 
+
+Thus, the same transcript guarantees the same session key kAB and consistent peer identities/roles, satisfying Channel Binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Static identities are sent in the clear, allowing an adversary to directly observe and link messages to specific identities.

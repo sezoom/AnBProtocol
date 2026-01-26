@@ -1,0 +1,134 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol Four:
+
+Declarations:
+    g/0;
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number x, y, N1, N2;
+
+Knowledge:
+    A: A,B, g();
+    B: A,B,g();
+
+Public:
+    g(),A,B;
+
+Private:
+
+Actions:
+    [m1] A -> B (x, N1) : g()^x . N1;
+    [m2] B -> A (y, N2) : g()^y . senc{N1}(g()^x)^y . N2;
+    [m3] A -> B         : senc{N2}(g()^y)^x;
+
+Goals:
+    A ->* B : N1
+    B ->* A : N2
+    (g()^x)^y secret between A,B;
+
+ChannelKeys:
+    K(B,A) = (g()^x)^y;
+    K(A,B) = (g()^y)^x;
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The initiator A computes the key as (g^y)^x from its private value x and the received g^y. The responder B computes the key as (g^x)^y from its private value y and the received g^x. By the properties of exponentiation, (g^y)^x = g^(y*x) = g^(x*y) = (g^x)^y, so both honest parties compute the same key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+<justification>The attacker intercepts N1 from message [m1] and uses it to decrypt senc{N1}(g()^x)^y in message [m2], thereby learning the traffic key (g()^x)^y.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The adversary learns the nonce N1 from message m1. In message m2, the session key (g()^x)^y is encrypted using N1 as the key. The adversary can use the intercepted N1 to decrypt and recover the session key from the recorded traffic at any time.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The protocol fails to provide authentication from A to B. An active adversary can intercept message 1 to learn N1. Then, the adversary intercepts message 2 from B. Since N1 is known, the adversary can decrypt `senc{N1}(g()^x)^y` to learn the session key `K = (g^x)^y`. The adversary also learns N2 from message 2. Now, the adversary can forge message 3, `senc{N2}(K)`, and send it to B. B will accept this message, believing it came from A, and will complete the handshake. However, A never sent message 3 and is not aware that a session has been established.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+<justification>The protocol is not secure against Key Compromise Impersonation. It lacks any form of authentication. An attacker can impersonate party A to party B without needing any secret information. Since B never validates the identity of the initiator, an attacker can successfully complete the protocol with B, making B believe it is communicating with A. This impersonation is possible regardless of whether B's (non-existent) long-term keys are compromised.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable because the identities of the participants are not cryptographically bound to the session key. The key confirmation messages (`senc{N1}(...)` and `senc{N2}(...)`) only prove knowledge of a nonce and the computed key, but not the identity of the peer who possesses them. An active adversary can relay messages between two honest parties, A and B, making A believe she is establishing a key with the adversary, while B correctly believes he is establishing a key with A. Both A and B will compute the same session key, but A will have a mistaken belief about her peer's identity.
+
+**1. How Session Keys are Computed**
+
+The protocol uses a standard unauthenticated Diffie-Hellman key exchange to compute the session key.
+-   **Inputs:** The key derivation uses a public generator `g` and two ephemeral private numbers, `x` (from A) and `y` (from B).
+-   **Computation:**
+    1.  A computes her public key `g^x`.
+    2.  B computes his public key `g^y`.
+    3.  A computes the shared key `K = (g^y)^x`.
+    4.  B computes the shared key `K = (g^x)^y`.
+-   The nonces `N1` and `N2` are used for challenge-response to confirm key possession but are not part of the key derivation itself. The identities `A` and `B` are not used in the key computation at all.
+
+**2. Identity Mis-binding / UKS Attack Scenario**
+
+This attack involves two honest parties, Alice (A) and Bob (B), and an active adversary, Mallory (M). Alice is tricked into believing she is running the protocol with Mallory, but she is actually running it with Bob.
+
+-   **Honest Party U:** Alice (A)
+-   **Intended Peer X:** Mallory (M)
+-   **Honest Party V:** Bob (B)
+-   **Intended Peer Y:** Alice (A)
+
+The condition for the attack is met: `X` (Mallory) is not the same as `V` (Bob).
+
+**3. Concrete Message Trace and Explanation**
+
+The trace shows Mallory relaying messages between Alice and Bob.
+
+| Step | Sender -> Receiver | Message | Explanation |
+| :--- | :--- | :--- | :--- |
+| 1 | `A -> M` | `g^x, N1` | Alice initiates a session, intending to talk to Mallory. Mallory intercepts. |
+| 2 | `M(A) -> B` | `g^x, N1` | Mallory forwards Alice's message to Bob, impersonating Alice. |
+| 3 | `B -> M(A)` | `g^y, senc{N1}((g^x)^y), N2` | Bob receives the request from "Alice". He computes the key `K=(g^x)^y` and sends his response. Mallory intercepts. |
+| 4 | `M -> A` | `g^y, senc{N1}((g^x)^y), N2` | Mallory forwards Bob's response to Alice, as if it came from Mallory. |
+| 5 | `A -> M` | `senc{N2}((g^y)^x)` | **Alice accepts.** She computes `K=(g^y)^x`, decrypts the term from step 4 with `N1`, and confirms it matches `K`. She believes she shares key `K` with **Mallory**. She sends her confirmation. Mallory intercepts. |
+| 6 | `M(A) -> B` | `senc{N2}((g^y)^x)` | Mallory forwards Alice's confirmation to Bob, impersonating Alice. |
+| 7 | (end) | | **Bob accepts.** He decrypts the message with `N2` and confirms it matches his key `K`. He believes he shares key `K` with **Alice**. |
+
+**Why they accept with different views:**
+
+-   **Alice's View:** Alice sent `(g^x, N1)` to Mallory and received a reply containing a value correctly encrypted with `N1`. All protocol checks pass from her perspective. She has no information in the protocol messages to indicate that her real peer is Bob, so she concludes her peer is Mallory.
+-   **Bob's View:** Bob received an initiation from "Alice" and completed a run where all messages appeared to come from Alice. The final message was correctly encrypted with the nonce `N2` he created for this session. All protocol checks pass, and he correctly concludes his peer is Alice.
+
+The result is that Alice and Bob share a key `K`, but Alice mistakenly believes she shares it with Mallory.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>An attacker can record message `m1`, `g()^x . N1`, sent from A to B. The attacker can later replay this message to B. Since message `m1` contains no nonce from B or timestamp to ensure freshness, B has no way to detect that it is a replay. B will accept the message as a valid initiation for a new session and respond with message `m2`. Therefore, the same message `m1` is accepted by B more than once.
+
+---8: Session Uniqueness ---
+Result: yes
+Reasoning: (not provided)
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+justification: The protocol is vulnerable to an identity misbinding attack. An adversary can intercept a session initiation from A to B and replay it to B as if it came from a different agent, C. A and B will successfully complete the protocol and derive the same session key with the same transcript, but A will believe its peer is B, while B will believe its peer is C. This violates channel binding, which requires that identical transcripts imply identical views of the session, including peer identities.
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning: (not provided)

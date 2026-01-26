@@ -1,0 +1,116 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 4
+Goals violated (no)    : 6
+Success rate           : 40.0% yes / 60.0% no
+========================================
+
+Protocol ASW:
+
+Declarations:
+    aenc/2;
+    h/1;
+
+Types:
+    Agent A,B;
+    Number n_1,n_2;
+    Data m;
+    Function h;
+    Mapping pk
+
+Knowledge:
+    A : A, pk(A) , sk(A), m, pk(B), B;
+    B : B, pk(B), sk(B), pk(A), A;
+
+Public:
+    pk(A), pk(B);
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [asw1] A -> B (n_1) : aenc{ pk(A) . pk(B) . m . h(n_1) }sk(A);
+    [asw2] B -> A (n_2) : aenc{ aenc{ pk(A) . pk(B) . m . h(n_1) }sk(A) . h(n_2) }sk(B);
+    [asw3] A -> B       : n_1;
+    [asw4] B -> A       : n_2;
+
+Goals:
+    /* Goals that hold */
+    /* [weakA] A non-injectively agrees with B on m; /*
+    A ->* B : m;
+    /* [weakB] B non-injectively agrees with A on m; */
+    B ->* A : m
+    /* [strongA] A injectively agrees with B on m; */
+    A -> B : m
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both parties start knowing m (m is in A and B's initial knowledge) and m is included in the authenticated (signed) messages. The protocol does not perform any key-derivation: it simply confirms/ authenticates m. Therefore, when an honest initiator and honest responder complete the handshake without message modification they use the same transport data key m. (If m were not pre-shared, the protocol does not establish a new shared key.)
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The protocol never encrypts m under a confidential/secret transport key. m is carried inside aenc{...}sk(A) (asw1) and then inside aenc{ ... }sk(B) (asw2) — these are signatures/sender-key encryptions decryptable with pk(A)/pk(B), which are public. There is no separate traffic key (ChannelKeys empty), so an active Dolev–Yao attacker can read the payload m from the messages. Hence Transport-Secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol encrypts/authenticates the application data m using the parties' long-term asymmetric keys (the messages are aenc{...}sk(A) and aenc{...}sk(B) with m nested inside). An active adversary who records the transcript can, after the session ends and after learning the static private keys, decrypt the recorded messages and recover m (e.g. decrypt message [asw2] with B's compromised key to obtain the inner blob, then decrypt that with A's compromised key to obtain m). Because confidentiality of m relies on long-term keys rather than ephemeral session keys, compromising those static keys lets the adversary recover past session plaintexts — so forward secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: yes
+Reasoning: (not provided)
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the adversary has B's long-term private key sk(B) they can impersonate B to honest A, causing A to produce a fresh aenc{ pk(A).pk(B).m.h(n1) }sk(A) (or simply replay a previously recorded one). The adversary then forwards that signed blob to the real B as message [asw1]. B verifies the signature under pk(A) (which is valid) and accepts m as coming from A. Thus compromising B's static key allows the attacker to make B accept messages as if sent by A (classic KCI).
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+An active adversary can record a completed run and replay A's first message plus the revealed nonce n1 to make B accept again. Concretely:
+- In an honest run the adversary records message 1 S_A = aenc{pk(A).pk(B).m.h(n1)}sk(A) and later records n1 when A sends it in message 3 (n1 is sent in the clear).
+- Later the adversary replays S_A to B. B responds with a fresh message 2 containing S_A and h(n2). The adversary then sends the recorded n1 to B as message 3.
+- B verifies h(n1) inside the (replayed) S_A against the supplied n1 and accepts the session as valid/fresh. There is no session identifier, timestamp, or binding preventing reuse, so replay succeeds.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+An attacker who records one complete honest run of the protocol can later replay that entire run to cause a second, distinct pair of honest sessions that share the exact same handshake transcript (and thus any traffic key derived only from that transcript). Concretely:
+
+1. Honest run R1 (recorded by the attacker):
+   - A (fresh n1) -> B : M1 = aenc{ pk(A).pk(B).m.h(n1) }sk(A)
+   - B (fresh n2) -> A : M2 = aenc{ M1 . h(n2) }sk(B)
+   - A -> B : n1
+   - B -> A : n2
+   (Attacker records M1,M2,n1,n2.)
+
+2. Later the attacker replays the same four messages to the parties so that they each execute a new session (R2). For example:
+   - Attacker sends M1 to B (B treats it as an incoming asw1 for a new responder session).
+   - Attacker sends M2 to A (A treats it as an incoming asw2 for a new initiator session).
+   - Attacker forwards n1 to B and n2 to A (or lets parties send them if they follow the same scripted steps).
+   Because M1 and M2 are valid signatures/encryptions produced in R1, honest A and B have no way in the protocol to distinguish the replayed transcript from a fresh one: the protocol contains no session identifier or ephemeral key material bound to a unique session beyond the nonces (which are revealed and can be replayed), and the ciphertexts are accepted as valid when replayed.
+
+3. The two sessions R1 and R2 are distinct runs (occur at different times, create different session objects/local state at each party), yet the handshake transcript in R2 equals the recorded transcript from R1. Any traffic key that is derived solely from the handshake transcript (or from the values contained in it) will therefore be identical in the two distinct sessions.
+
+Because the protocol allows replay of the complete transcript and has no mechanism that uniquely binds a transcript to a single session (no fresh ephemeral keying material or session identifier that cannot be replayed), it violates Session Uniqueness.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The messages explicitly carry static public keys/identities and are signed/encrypted with the senders' long-term keys. asw1 contains pk(A) and pk(B) and is produced with sk(A) (verifiable by pk(A)), and asw2 is produced with sk(B) (verifiable by pk(B)) and again embeds the pk(...) terms. An eavesdropper (without any private keys) can therefore link observed messages to the known public keys/identities and learn which static identities participate.

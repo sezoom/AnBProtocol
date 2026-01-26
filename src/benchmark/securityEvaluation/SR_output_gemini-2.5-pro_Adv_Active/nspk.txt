@@ -1,0 +1,138 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol nspk:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B;
+    Number Na,Nb;
+    Data    tagNSPK1,tagNSPK2,tagNSPK3;
+    Mapping pk,sk
+
+Knowledge:
+    A: A, B, pk(A), sk(A), pk(B);
+    B: B, A, pk(B), sk(B), pk(A);
+
+Public:
+    A,B,pk(A), pk(B);
+
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [nspk1] A -> B (Na) : aenc{ tagNSPK1 . Na . A }pk(B);
+    [nspk2] B -> A (Nb) : aenc{ tagNSPK2 . Na . Nb }pk(A);
+    [nspk3] A -> B      : aenc{ tagNSPK3 . Nb }pk(B);
+
+Goals:
+    Na secret between A,B;
+    Nb secret between A,B;
+    A -> B : Na.Nb;
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+<justification>In an honest execution, initiator A generates Na and learns Nb from B's message. Responder B learns Na from A's message and generates Nb. At the end of the protocol, both A and B possess the same pair of nonces (Na, Nb), which ensures any key deterministically derived from this shared secret will be identical for both parties.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The protocol is vulnerable to a man-in-the-middle attack (Lowe's attack). An attacker can trick an initiator A, who is starting a session with the attacker, into decrypting a nonce Nb sent by a responder B. This reveals Nb to the attacker, breaking its secrecy.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+<justification>After the session, the adversary learns the static private key `sk(A)`. The adversary can use this key to decrypt the recorded message `[nspk2] aenc{ tagNSPK2 . Na . Nb }pk(A)` and learn the nonces `Na` and `Nb`. Since any session key would be derived from these nonces, the adversary can reconstruct the session key and decrypt all past application data.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a man-in-the-middle impersonation attack (Lowe's attack). An adversary can initiate a session with an honest agent B by replaying a nonce from a separate, legitimate session with agent A. B will complete the handshake believing it is talking to A, but A is not a willing participant in that specific session (A thinks it is talking to the adversary). This violates the condition that if an honest host completes a handshake with a peer, that peer must have participated.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a man-in-the-middle attack (Lowe's attack). An attacker `I` can trick an honest party `A` into initiating a session with `I`. The attacker then uses `A`'s nonce to initiate a session with the compromised recipient `B`, pretending to be `A`. When `B` responds to `A`, `A` is tricked into revealing `B`'s nonce to `I`. The attacker can then use this nonce to complete the protocol with `B`, successfully impersonating `A`.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to an identity mis-binding attack (Lowe's attack). The second message, `aenc{Na.Nb}pk(A)`, does not include the responder's identity (B). This allows an attacker to initiate a session with an honest party A, reflect A's challenge to another honest party B, and then reflect B's response back to A. Consequently, A believes they share a key with the attacker, while B believes they share the same key with A.
+
+**1. Session Key Computation**
+
+The protocol does not explicitly define a session key derivation function. However, the shared secret established between the two parties consists of the nonces `(Na, Nb)`. A session key `K` would be derived from this material, for example, `K = HASH(Na, Nb)`. The inputs to this shared secret are the two nonces, `Na` and `Nb`, contributed by each party.
+
+**2. Attack Scenario**
+
+Let's denote the adversary as `I`. The adversary is a legitimate user and thus possesses their own key pair `(pk(I), sk(I))`. The attack involves two concurrent sessions: one legitimate session initiated by `A` to `I`, and one fraudulent session initiated by `I` (impersonating `A`) to `B`.
+
+*   **Honest Party U:** Alice (`A`)
+*   **Intended Peer X:** Intruder (`I`)
+*   **Honest Party V:** Bob (`B`)
+*   **Claimed Peer Y:** Alice (`A`)
+
+The condition for the attack is met: `A` (U) ends up sharing a key with `B` (V), but believes their peer is `I` (X), where `X != V`.
+
+**3. Message Trace and Explanation**
+
+1.  `A -> I : aenc{ tagNSPK1 . Na . A }pk(I)`
+    *   Alice starts a session with the Intruder. She sends her nonce `Na` and identity `A`, encrypted with the Intruder's public key.
+
+2.  `I(A) -> B : aenc{ tagNSPK1 . Na . A }pk(B)`
+    *   The Intruder decrypts message 1 with `sk(I)` to learn `Na`.
+    *   The Intruder then impersonates Alice and starts a new session with Bob, re-using Alice's nonce `Na` and identity `A`. This message is encrypted with Bob's public key.
+
+3.  `B -> A : aenc{ tagNSPK2 . Na . Nb }pk(A)`
+    *   Bob receives message 2, decrypts it, and sees a request from `A`. He generates his own nonce `Nb` and sends it back along with `Na`, encrypted with Alice's public key. He believes he is responding to Alice.
+
+4.  `I -> A : aenc{ tagNSPK2 . Na . Nb }pk(A)`
+    *   The Intruder intercepts message 3. The Intruder cannot decrypt it, but they don't need to. They simply forward it to Alice, pretending it is their own response in the original `A -> I` session.
+
+5.  `A -> I : aenc{ tagNSPK3 . Nb }pk(I)`
+    *   Alice receives message 4, decrypts it with `sk(A)`, and sees her original nonce `Na`. She accepts `Nb` as the nonce from her intended peer, the Intruder.
+    *   **Alice's State:** Believes she has established a shared secret `(Na, Nb)` with the **Intruder**.
+    *   She completes her side of the protocol by sending `Nb` back, encrypted for the Intruder.
+
+6.  `I(A) -> B : aenc{ tagNSPK3 . Nb }pk(B)`
+    *   The Intruder decrypts message 5 with `sk(I)` to learn `Nb`.
+    *   The Intruder now completes the `I(A) -> B` session by sending `Nb` to Bob, encrypted with Bob's public key.
+
+**Result:**
+
+*   **Alice's View:** Alice has completed a protocol run with the **Intruder (`I`)**. She computes a session key based on `(Na, Nb)`.
+*   **Bob's View:** Bob has completed a protocol run with **Alice (`A`)**. He computes a session key based on the same `(Na, Nb)`.
+
+Both honest parties accept the session. However, Alice is mistaken about her peer's identity. She thinks she is sharing a key with the Intruder, but she is actually sharing it with Bob. This is a successful identity mis-binding/unknown key-share attack.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>An attacker can record message 1, `aenc{ tagNSPK1 . Na . A }pk(B)`, sent from A to B. Later, the attacker can replay this message to B. B will decrypt the message, see the nonce Na, and treat it as a fresh request from A to start a new session, as B has no way of knowing that Na has been used before. B will then proceed with the protocol by sending message 2.
+
+---8: Session Uniqueness ---
+Result: yes
+Reasoning:
+<justification>The protocol satisfies Session Uniqueness. An honest initiator generates a fresh nonce `Na` for every new session it starts. An honest responder generates a fresh nonce `Nb` for every new session it accepts. The session's traffic key is derived from the pair `(Na, Nb)`, and the handshake transcript contains these nonces. Consequently, any two distinct initiator sessions run by an honest party will have different `Na` values, and any two distinct responder sessions will have different `Nb` values. This guarantees that both the traffic keys and the handshake transcripts will be unique for any two distinct sessions of the same role (initiator or responder) at an honest party, thus preventing session merging or duplication.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+An adversary who knows the responder B's private key, sk(B), can impersonate B. The resulting session transcript between the initiator A and the adversary is identical to a legitimate A-B session transcript. However, A's view is that she is the initiator talking to B, while the adversary's view is that he is the responder talking to A. Since the transcripts are identical but the views (peer identities and roles) are different, the channel binding property is violated.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+<justification>The protocol fails to provide identity hiding because the long-term static public keys of the participants, pk(A) and pk(B), are used directly to encrypt the protocol messages. An adversary can observe the network traffic, see that messages are encrypted with pk(A) and pk(B), and since the mapping from public keys to identities is public knowledge, the adversary can immediately infer that agents A and B are the participants in the session.

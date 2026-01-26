@@ -1,0 +1,119 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 0
+Goals violated (no)    : 10
+Success rate           : 0.0% yes / 100.0% no
+========================================
+
+Protocol ISO_twopass_symm:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B,S;
+    Number RA,RB;
+    Data Text1,Text2,tagISO_twopass_symm1,tagISO_twopass_symm2;
+    Mapping pk,sk
+
+Knowledge:
+    A: A, B, pk(A), sk(A), pk(S);
+    B: A, B,sk(B) pk(S),pk(A);
+
+Public:
+    pk(A),pk(B),pk(S);
+
+Private:
+    sk(A), sk(s),sk(B);
+
+Actions:
+    [m1] B -> A (RB) : tagISO_twopass_symm1 . RB;
+    [m2] A -> B (RA) : aenc{ tagISO_twopass_symm2 . A . pk(A) }sk(s) .
+                       aenc{ RA . RB . B . Text2 }sk(A);
+
+Goals:
+    B ->* A : Text2;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+The responder’s key depends only on RB and Text2, while the initiator’s key depends on RA, RB, and Text2. Since RA is chosen and known only by A, B cannot derive the same key as A; thus the parties do not end up with the same transport data key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic message is `Text2`, carried in `aenc{ RA . RB . B . Text2 }sk(A)`. The corresponding “traffic key” is `sk(A)`, which is declared private but is also a long‑term key that can be corrupted “after the fact” per the adversary model. Once the attacker later learns `sk(A)`, they can decrypt any previously recorded ciphertexts of this form and obtain `Text2`. Thus, runs satisfying the conditions (honest endpoints, `Text2` sent, attacker initially not knowing `sk(A)`) do not guarantee that `Text2` remains secret against an active adversary who may later learn long‑term keys.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The session key (or application data Text2) is encrypted only under A’s long-term secret key sk(A). Under the given forward secrecy notion, the adversary eventually learns all static private keys, including sk(A). Since all protocol messages are recorded on the network and cryptography is ideal, once sk(A) is revealed the adversary can decrypt `aenc{ RA . RB . B . Text2 }sk(A)` and recover Text2 from past sessions. Therefore, the protocol does not provide forward secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Condition (1) fails: An active adversary can impersonate B to A in m1 by sending any RB value (since RB is not authenticated), causing an honest A to complete the handshake “with B” even though the real B never participated as peer in that run.
+
+no  
+Condition (2) fails: The session key / channel is derived only from values that can be attacker-chosen or replayed (e.g., RB from unauthenticated m1, and RA encrypted only under sk(A)), and B does not authenticate its participation tied to a specific channel instance. An adversary can cause A to accept Text2 as from B on that channel without a matching, intentional send by B for that exact run.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Compromise of B’s long-term key sk(B) allows the adversary to impersonate any honest A to B: the only element binding A’s identity in m2 is inside A’s own encryption under sk(A), which B cannot check (B does not know sk(A)). B authenticates solely via the outer aenc{…}sk(S), which does not depend on A’s long-term key. Thus, with sk(B) (and standard Dolev–Yao network control), the attacker can construct flows that B accepts as if from some honest A, violating KCI resistance.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is not resistant to identity mis‑binding / unknown key‑share attacks.
+
+The second message includes B’s identity and RB inside an encryption under sk(A), so A correctly binds the peer as B. However, B’s identity for its peer is taken only from the first ciphertext component:
+
+- First component: aenc{ tagISO_twopass_symm2 . A . pk(A) }sk(S)
+- This is signed/encrypted by S’s long‑term key, not by A.
+- It contains A and pk(A) but **no mention of B or RB**.
+
+Thus, B accepts A as the peer solely based on S’s assertion “this is A with pk(A)” and on having seen the prior (unauthenticated) tagISO_twopass_symm1.RB message. Since nothing in S’s statement or in the key derivation ties A’s key to “this particular B” (no B, no RB inside that S‑protected blob), an active adversary can:
+
+1. Reuse or redirect that first component (the S‑signed encryption) across different sessions and/or different intended partners.
+2. Drive two distinct honest parties B and B' into completing sessions where they both:
+   - use the same A‑side keying material (derived from RA,RB and A’s sk(A)),
+   - believe the peer is A (because of the S‑signed component),
+   - but those sessions are mismatched from A’s point of view (A intended a session with only one of them, or with another party altogether).
+
+Because B’s peer identity is not cryptographically bound to B’s own role or identity anywhere in the S‑signed component, the same key material can be shared while at least one party’s belief about *which* peer holds that key is wrong, enabling a UKS / identity mis‑binding attack.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol is vulnerable to replay: message [m2] contains only RA and RB as nonces, but there is no session identifier, timestamp, or explicit replay protection. An attacker who records a valid [m2] for given RA,RB can replay it to B whenever B sees the same RB again (or forces reuse), and B has no way—within the given specification—to distinguish the replayed ciphertext from a fresh response, so it may accept Text2 again as fresh.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol does not satisfy Session Uniqueness. The responder’s message [m1] contains only `RB` and a fixed tag; the initiator’s message [m2] contains `RA . RB . B . Text2`, but there is no mechanism tying `(RA,RB)` to a unique session identifier or ensuring that `RB` (and possibly `RA`) cannot be reused across distinct sessions. An honest party could legitimately run two initiator (or responder) sessions where the same pair `(RA,RB)` and the same `Text2` are used (e.g., due to poor randomness / nonce reuse or replayed `RB`). Since any traffic key must be derived solely from these parameters, two logically distinct sessions can end up with the same traffic key and identical handshake transcripts, violating the Session Uniqueness requirement.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+Sessions with the same final transcript need not share the same peer identities or state. The final observable messages are:
+
+1. `tagISO_twopass_symm1 . RB`
+2. `aenc{ tagISO_twopass_symm2 . A . pk(A) }sk(S) . aenc{ RA . RB . B . Text2 }sk(A)`
+
+These do not bind the intended peer identity consistently into both parties’ views:
+
+- B’s view only sees `A` and `pk(A)` in the S‑signed part, and `B` in the A‑encrypted part, but nothing cryptographically ties that these are unique per session or cannot be replayed with different internal state.
+- An active adversary can replay `m2` to B with a freshly chosen `RB` from a different run or mismatch previous `RB` values without detection, producing two sessions with the same transcript but different local randomness / state.
+- Because the protocol does not derive or authenticate explicit session identifiers or bind all relevant state (including roles and peer identities) into a single jointly verified value, equal transcripts can correspond to different sessions from the parties’ perspectives.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The static identity A and its static public key pk(A) are sent inside the first ciphertext `aenc{ tagISO_twopass_symm2 . A . pk(A) }sk(s)`. Under the Dolev–Yao model, encryptions do not hide which key was used, so an eavesdropper can see that this ciphertext is signed/encrypted under `sk(S)` and contains A’s identity and pk(A) in a fixed position. Thus, from a single session trace, the adversary can link the run to A’s long‑term identity, violating Identity Hiding.

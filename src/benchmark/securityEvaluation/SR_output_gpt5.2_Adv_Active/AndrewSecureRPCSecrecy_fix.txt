@@ -1,0 +1,95 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol Andrew_Secure_RPC_Secrecy:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent 	A, B;
+    Number 	nA, nB, nB2;
+    Symmetric_key kAB;
+    Function succ;
+
+Knowledge:
+    A: B, kAB;
+    B: A, kAB;
+
+Public:
+
+Private:
+    kAB;
+Actions:
+    [m1] A -> B (nA)   : A . senc{ nA }kAB;
+    [m2] B -> A (nB)   : senc{ succ(nA) . nB }kAB;
+    [m3] A -> B        : senc{ succ(nB) }kAB;
+    [m4] B -> A (nB2)  : senc{ nB2 }kAB;
+
+Goals:
+    B ->  A : (A, B, nA, nB);
+    A ->  B : (A, B, nA, nB);
+    B ->* A : nB2;
+
+    nA  secret between A,B;
+    nB  secret between A,B;
+    nB2 secret between A,B;
+
+ChannelKeys:
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+All messages are encrypted/authenticated under the same pre-shared symmetric key kAB, and each side only accepts if the decrypted nonces satisfy the succ(nA)/succ(nB) checks. With no message modification, both parties derive/agree on the same session state (nA,nB) bound to (A,B) under kAB, so any transport data key derived from this shared transcript will be identical on both sides.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning: (not provided)
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol uses only the long‑term pre‑shared symmetric key `kAB` to encrypt every message (`senc{…}kAB`) and never derives a fresh session key (e.g., via ephemeral Diffie–Hellman) that is independent of `kAB`. Under the FS definition, after the session ends the adversary learns `kAB`; since the adversary can record the ciphertexts from runs `[m1]..[m4]`, learning `kAB` later lets them decrypt all past traffic and recover `nA`, `nB`, and `nB2` (and thus the application data cleartexts). Therefore forward secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+B’s messages never bind the peer identity inside the ciphertexts. An active Dolev–Yao attacker can relay A’s [m1] to B and B’s [m2]/[m4] back to A (and A’s [m3] back to B), so A can complete “with B” even though B may be responding to a session it believes is with the attacker (unknown key-share / identity-misbinding). Thus an honest initiator can complete claiming peer X without X having participated as that peer, and the established channel does not guarantee the claimed sender identity for accepted plaintexts.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Compromising B’s long‑term key `kAB` lets the attacker impersonate A to B: the attacker can forge `[m1]` by sending `A . senc{nA}kAB` with a chosen `nA`, decrypt B’s `[m2] = senc{succ(nA).nB}kAB` to learn `nB`, and then complete `[m3]` by sending `senc{succ(nB)}kAB`. Thus B accepts `(A,B,nA,nB)` as if from A, violating KCI resistance (and the claimed secrecy of `nA,nB,nB2` also fails under the compromise).
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+An attacker can replay **[m2]** (`senc{ succ(nA) . nB }kAB`) from an earlier run back to **A** after observing **[m1]** with the same `nA` (since `nA` is sent inside `senc{nA}kAB`, the attacker can’t read it but can replay the whole ciphertext). Because there is **no session identifier / anti-replay state** and the key `kAB` is long-term, A will accept the replayed `[m2]` as a valid fresh response and proceed to send `[m3]`, thus accepting a recorded message again in a (supposedly) new session.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol has no session identifier, no ephemeral key exchange, and no key derivation: every run uses the same long‑term symmetric key `kAB` as the “traffic key”. Hence two logically distinct sessions (e.g., A initiates twice with fresh `nA1` and later `nA2`) both end with the same traffic key `kAB`, violating “for any given traffic key, at most one honest initiator/responder session”. Under an active Dolev–Yao adversary, replay is also possible at the transcript level: the attacker can record a full honest run and later replay `[m1]` to B; B generates a fresh `nB'` and responds, but if the attacker instead replays the old `[m2],[m4]` to A (and blocks the new ones), A accepts a session with the *same handshake transcript* as the earlier run, giving two distinct initiator sessions corresponding to one transcript (the second is a replay/duplicate run, not the same local session state), so transcript uniqueness can also be violated.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+Because A’s first message is `A . senc{nA}kAB` (identity outside the encryption) while B’s responses are only encrypted and do not bind B’s identity (or roles) into the ciphertext, an active Dolev–Yao adversary can replay/relay messages between concurrent runs that share the same `kAB` and align the visible transcript while causing different local peer/role views (e.g., unknown-key-share / role-misbinding). Thus, equal final transcripts do not necessarily imply the same peer identities/roles/state, so Channel Binding is not guaranteed.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+A is sent in the clear in message [m1] (`A . senc{nA}kAB`), so an eavesdropper can directly learn at least one participant’s static identity from a single session transcript (and thus infer which long-term identity is participating), violating identity hiding.

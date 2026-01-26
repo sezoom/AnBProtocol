@@ -1,0 +1,98 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 0
+Goals violated (no)    : 10
+Success rate           : 0.0% yes / 100.0% no
+========================================
+
+Protocol ISO_twopass_mutual_CORR:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B,S;
+    Number NA,NB;
+    Data    Text1,Text2,tagisopubkeytwopmauth1,tagisopubkeytwopmauth2;
+    Mapping pk,sk
+
+Knowledge:
+    A: A, B, pk(A), sk(A), pk(S), tag;
+    B: A,B, pk(B), sk(B), pk(S), tag;
+    S: A,B, pk(S),sk(S);
+Public:
+    pk(A), pk(B), pk(S);
+
+Private:
+    sk(A), sk(B), sk(S);
+
+Actions:
+    [m1] A -> B (NA) :
+        aenc{ A . pk(A) }sk(S) .
+        aenc{ tagisopubkeytwopmauth1 . NA . B . Text1 . tag }sk(A);
+    [m2] B -> A (NB) :
+        aenc{ B . pk(B) }sk(S) .
+        aenc{ tagisopubkeytwopmauth2 . NB . A . Text2 }sk(B);
+
+Goals:
+    B ->* A : Text1;
+    A ->* B : Text2;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+The protocol does not specify how the transport data key is derived from the exchanged values (NA, NB, Text1, Text2, etc.), nor does it show any explicit key derivation step that would guarantee both sides compute the same key. The protocol only ensures that Text1 and Text2 are delivered, but without a defined key derivation function using shared values, correctness (same key on both sides) is not guaranteed.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The protocol does not establish a shared traffic key for encrypting the Data (Text1, Text2) between A and B; instead, Text1 and Text2 are sent inside signatures (aenc{...}sk(A), aenc{...}sk(B)), which are public-key signatures, not encryptions. Since the adversary knows all public keys and the messages are not encrypted under a secret traffic key, an active adversary can read Text1 and Text2 from the signed messages. Thus, Transport-Secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not provide Forward Secrecy. All session data (Text1, Text2) is encrypted or authenticated using long-term static private keys (sk(A), sk(B), sk(S)). If the adversary learns these static keys after the session ends, they can decrypt or verify all previously recorded protocol messages and reconstruct the session’s cleartext. There is no ephemeral key exchange or Diffie-Hellman mechanism to ensure session keys are independent of long-term keys.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol does not satisfy mutual authentication because the messages do not cryptographically bind the nonces (NA, NB) or the peer's identity to the session in a way that prevents replay or man-in-the-middle attacks. The adversary can replay or swap the encrypted payloads (since the nonces and peer identities are not included in the signatures or encrypted payloads in a way that ties them to the session or peer), so an honest party may complete the handshake believing it is talking to X, when X did not actually participate in that session. Thus, the first condition of mutual authentication is not guaranteed.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises the recipient's (e.g., B's) long-term private key sk(B), they can generate valid signatures as B. In the protocol, B accepts Text1 from A if it receives a message signed by sk(A) (which the attacker does not have), but A accepts Text2 from B if it receives a message signed by sk(B) (which the attacker now has). Thus, the attacker can impersonate any peer (e.g., A) to B by crafting a valid [m1] message and completing the protocol as if they were A, causing B to accept messages as if they came from A. This violates KCI resistance.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is **not** resistant to identity mis-binding / UKS attacks.
+
+<justification>  
+Session keys are implicitly bound to the long-term keys and nonces, but the protocol does not cryptographically bind the peer's identity to the session key in a way that prevents an active adversary from relaying or substituting messages. Specifically, the signatures in [m1] and [m2] do not include the peer's identity as signed data in a way that prevents a UKS attack. For example, an attacker can relay [m1] from A to B, and then initiate a session with B as if they are A, causing B to believe the session is with A, while A believes it is with the attacker or another party. Both parties may derive the same session key but associate it with different peer identities. Thus, the protocol is vulnerable to identity mis-binding/UKS attacks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol is not secure against replay attacks. There are no explicit freshness guarantees (such as timestamps, session identifiers, or unique nonces tied to sessions) that would prevent an attacker from recording a valid message (e.g., [m1] or [m2]) and replaying it in a later session. The recipient has no way to distinguish a replayed message from a fresh one, so a valid message could be accepted more than once.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol is vulnerable to session merging/duplication because the session parameters (notably the nonces NA and NB) are not explicitly required to be freshly generated for each session. If an honest party (say, A) reuses NA and Text1 in two initiator sessions with the same B, and the long-term keys remain unchanged, the resulting handshake transcripts and traffic keys can be identical. Thus, two logically distinct sessions (e.g., two runs at different times) can end up with the same traffic key and transcript, violating session uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol does not guarantee channel binding because two different sessions could produce the same final transcript (e.g., if NA, NB, Text1, Text2, and tag are reused or replayed), but the parties' views (e.g., peer identities, roles, or state) may differ due to lack of explicit binding between the session and the peer's identity/role in the transcript. The protocol does not cryptographically bind the session to unique, non-replayable values or to the full peer state, so an active adversary could replay or interleave messages to create sessions with the same transcript but different underlying state/views.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The static identities (A and B) and their public keys (pk(A), pk(B)) are sent inside ciphertexts that are encrypted with the server's static private key (sk(S)), i.e., aenc{A . pk(A)}sk(S) and aenc{B . pk(B)}sk(S). Since the encryption is under a static key (sk(S)), an adversary who records the traffic and later compromises sk(S) can decrypt these messages and learn which identities participated in the session. Thus, the protocol does not satisfy Identity Hiding.

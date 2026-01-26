@@ -1,0 +1,95 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol one:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number NA;
+    Data M;
+    Symmetric_key Ks;
+
+Knowledge:
+    A : A, B, Ks, M;
+    B : A, B, Ks;
+
+Public:
+    A,B;
+Private:
+    Ks, M;
+
+Actions:
+    [m1] A -> B (Na): Na;
+    [m2] B -> A     : senc{Na}Ks;
+    [m3] A -> B     : senc{M}Ks;
+
+Goals:
+    B -> A : NA;
+    M secret between A,B;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both parties already share the same pre-shared symmetric key `Ks` (private to A and B). Messages `[m2]` and `[m3]` are encrypted under that same `Ks` without modification, so decryption succeeds only if both sides use the identical key; thus they end up using the same transport data key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+A and B are honest; the transport messages are [m2] senc{Na}Ks and [m3] senc{M}Ks; the traffic key is Ks. The attacker does not initially know Ks, and under Dolev–Yao cannot derive Ks or decrypt either ciphertext. Na is sent in clear in [m1], but that does not reveal Ks or M. Therefore M remains secret between A and B, so Transport-Secrecy holds.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+After the session ends the adversary learns the long‑term/pre‑shared key **Ks**. The application data message is **m3 = senc{M}Ks**, so a recorded ciphertext from the completed session can be decrypted once **Ks** is revealed. Since no fresh ephemeral session key independent of **Ks** is established, past application data is recoverable and Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+B can complete the handshake with A by replaying an old `[m1]` nonce `Na` sent earlier by A (A never authenticates B in `[m2]` beyond knowing `Ks`). Then B will respond with `senc{Na}Ks` and accept, even though A did not participate in this run—violating “if an honest initiator completes the handshake claiming to talk to X, then X participated.”
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Attacker who compromises B’s long-term key `Ks` can impersonate A to B by sending `[m3] senc{M'}Ks` for any chosen `M'`. Since `Ks` is the only authentication mechanism and B has no freshness/peer-binding check on `[m3]`, B will accept the ciphertext as coming from A, violating KCI resistance (peer impersonation to the compromised recipient).
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The “session/traffic key” is the pre-shared symmetric key **Ks** (no derivation from Na, identities, or roles). An active attacker can cause **A** to run with the attacker (thinking it is **B**) and **B** to run with **A**, while both use the same **Ks**:
+- I→A: m1’ “Na” (A believes peer=B and sends Na)
+- A→B: m1 “Na” (forwarded)
+- B→A: m2 “senc{Na}Ks” (forwarded)
+A accepts believing the peer is **B**; B accepts believing the peer is **A**; both share the same traffic key **Ks**, but A’s peer is actually the attacker (X≠V), so identity is mis-bound.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+B’s acceptance of `m3` (`senc{M}Ks`) is not bound to the fresh nonce `Na` or any session identifier. An active attacker can record a previously valid `m3` and later replay the same ciphertext to B; B cannot distinguish it from a fresh message and will accept it again, violating “accepted at most once.”
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+Protocol 1 has no real session parameters beyond the nonce `Na`, and it uses a *fixed pre-shared symmetric key* `Ks` directly as the only traffic key for all runs (no key derivation, no session-ID binding). Hence two logically distinct honest sessions (even with different fresh `Na`) end with the same traffic key `Ks` trivially. Moreover, the handshake transcript does not uniquely identify a session: an active adversary can replay `[m2]` and/or `[m3]` from one run into another run (e.g., make A start a second session, then replay `senc{Na}Ks` for that session’s `Na` if the same `Na` is reused or force reuse), causing session merging/duplication because nothing binds messages to a unique session besides `Na`, and no freshness/authentication is ensured for `Na`.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The transcript can be replayed: an adversary can record a prior run’s messages `(Na, senc{Na}Ks, senc{M}Ks)` and later replay them to `B`. `B` will accept the same final transcript without it being tied to a fresh/unique session state (e.g., `B`-freshness/nonce, session identifier), so different sessions can end up with the same transcript but represent different session instances, violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+A and B are static public identities and are explicitly sent/observable as sender/receiver metadata on every message (A→B, B→A), so an eavesdropper can directly infer which long-term identities participate in the session without knowing any private keys.

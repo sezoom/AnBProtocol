@@ -1,0 +1,117 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol ASW:
+
+Declarations:
+    aenc/2;
+    h/1;
+
+Types:
+    Agent A,B;
+    Number n_1,n_2;
+    Data m;
+    Function h;
+    Mapping pk
+
+Knowledge:
+    A : A, pk(A) , sk(A), m, pk(B), B;
+    B : B, pk(B), sk(B), pk(A), A;
+
+Public:
+    pk(A), pk(B);
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [asw1] A -> B (n_1) : aenc{ pk(A) . pk(B) . m . h(n_1) }sk(A);
+    [asw2] B -> A (n_2) : aenc{ aenc{ pk(A) . pk(B) . m . h(n_1) }sk(A) . h(n_2) }sk(B);
+    [asw3] A -> B       : n_1;
+    [asw4] B -> A       : n_2;
+
+Goals:
+    /* Goals that hold */
+    /* [weakA] A non-injectively agrees with B on m; /*
+    A ->* B : m;
+    /* [weakB] B non-injectively agrees with A on m; */
+    B ->* A : m
+    /* [strongA] A injectively agrees with B on m; */
+    A -> B : m
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+The protocol does not establish a transport data key. The `ChannelKeys` section, which is used to specify the derivation of session keys for transport data, is empty. The protocol's purpose is the authenticated exchange of the data `m`, not to agree on a shared key for subsequent communication.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The data `m` is sent inside a signature in message `[asw1]`. A signature does not provide confidentiality, so an attacker can intercept the message and read `m` in plaintext.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+<justification>The protocol does not provide confidentiality for the message `m`. The first message, `aenc{ pk(A) . pk(B) . m . h(n_1) }sk(A)`, is a signature created with the sender's private key, `sk(A)`. An adversary can intercept this message and use the public key `pk(A)` to "decrypt" it and recover the plaintext `pk(A) . pk(B) . m . h(n_1)`. From this, the adversary can extract the application data `m`. Since the adversary can read `m` from the public traffic without needing any secret keys, the condition for forward secrecy is trivially violated. The later compromise of static keys is not even required to reconstruct the cleartext.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a replay attack. An adversary can intercept the first message from A, `aenc{ pk(A) . pk(B) . m . h(n_1) }sk(A)`, and replay it to B. B will start a new, second session based on this replayed message, as it has no way to tell it is not fresh. The adversary can then use the nonce `n_1` revealed by A in the original, legitimate session to complete the second session with B. This results in B completing a handshake under the belief that A is an active participant, while A is completely unaware of this second session. This violates the condition for mutual authentication, as the initiator (A) did not participate in the specific handshake that the responder (B) completed.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: yes
+Reasoning: (not provided)
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>An attacker can record messages from a completed session, specifically `msg1 = aenc{ pk(A) . pk(B) . m . h(n_1) }sk(A)` and `msg3 = n_1`. The attacker can then start a new session with B by replaying `msg1`. B has no way to know this message is old, so it will proceed by generating a new nonce `n_2'` and sending `msg2'`. The attacker then replays the recorded `n_1`. B receives `n_1`, successfully verifies the signature on the replayed `msg1`, and accepts the message `m` for a second time. This is a successful replay attack because B accepts the same initial message more than once.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a replay attack that leads to session duplication at the responder, violating session uniqueness. An adversary can intercept the first message from an honest initiator and replay it to the honest responder, causing the responder to establish multiple distinct sessions for a single initiator session.
+
+**Attack Scenario:**
+
+1.  An honest initiator `A` starts a session with an honest responder `B`. `A` chooses a fresh nonce `n_1` and sends the first message:
+    `A -> I(B)`: `msg1 = aenc{ pk(A) . pk(B) . m . h(n_1) }sk(A)`
+
+2.  The adversary `I` intercepts `msg1`.
+
+3.  The adversary forwards `msg1` to `B`:
+    `I -> B`: `msg1`
+    `B` receives `msg1`, verifies it, and starts a new responder session, let's call it **R1**. `B` generates a fresh nonce `n_2` for this session.
+
+4.  The adversary replays the same `msg1` to `B` again:
+    `I -> B`: `msg1`
+    Since `msg1` is a valid session initiation message and contains no information to detect replays (like a nonce from `B`), `B` accepts it and starts a second, distinct responder session, **R2**. `B` generates another fresh nonce `n_2'` for this new session.
+
+**Violation of Session Uniqueness:**
+
+*   **Distinct Sessions:** `B` is now running two logically distinct responder sessions, `R1` and `R2`. They are distinct because they are separate executions of the protocol logic and have different internal states (specifically, `n_2` in `R1` and `n_2'` in `R2`, where `n_2 != n_2'`).
+
+*   **Shared Handshake Transcript:** The property states "For any given handshake transcript, there is at most one honest responder session corresponding to it." In this protocol, the handshake is initiated by and defined by the parameters in `msg1` (`A`, `B`, `m`, and the commitment `h(n_1)`). Both sessions `R1` and `R2` were created in response to the exact same initiating message `msg1`. Therefore, if we consider the "handshake transcript" to be defined by the initiator's part of the exchange (`msg1`), we have two distinct responder sessions (`R1`, `R2`) corresponding to the same transcript. This is a direct violation of the session uniqueness property.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+<justification>The first message is a signature created with the static private key `sk(A)`. An adversary, who is assumed to know all public keys, can intercept this message and successfully verify the signature using the public key `pk(A)`, thus revealing the identity of participant A.

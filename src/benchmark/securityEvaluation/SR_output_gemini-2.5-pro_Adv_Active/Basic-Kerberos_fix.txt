@@ -1,0 +1,99 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol Basic_Kerberos:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent          A, B, S;
+    Number         nA, tA, tL;
+    Symmetric_key  kAS, kBS, kAB;
+
+Knowledge:
+    A: A, B, S, kAS;
+    B: A, B, S, kBS;
+    S: A, B, S, kAS, kBS;
+
+Public:
+    A, B, S;
+
+Private:
+    kAS, kBS;
+
+Actions:
+
+    [m1] A -> S (nA): A . B . nA;
+
+    [m2] S -> A (kAB, tL) : senc{ kAB . B . nA . tL . senc{ kAB . A . tL }kBS }kAS;
+
+    [m3] A -> B (tA): senc{ kAB . A . tL }kBS
+                               . senc{ A . tA }kAB;
+
+    [m4] B -> A    : senc{ tA }kAB;
+
+Goals:
+    A ->  B : (A, B, kAB, tA);
+    B ->  A : (A, B, kAB, tA);
+    kAB secret between A,B,S;
+
+ChannelKeys:
+    K(A,B) : kAB;
+    K(B,A) : kAB;
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The server S generates a single session key `kAB` and distributes it to both A and B. A receives `kAB` in message `m2` encrypted with her key `kAS`. B receives the same `kAB` within the ticket in message `m3`, encrypted with his key `kBS`. Since both honest parties derive the key from the same source (S) in a secure manner, they will possess the same key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The protocol lacks forward secrecy. An attacker can record encrypted traffic from a session and decrypt it later if they compromise one of the long-term keys. Specifically, an attacker can record message `m2` (`senc{ kAB . ... }kAS`) and the transport message `m3` (`... . senc{ A . tA }kAB`). If the attacker later compromises the server `S` and learns the long-term key `kAS`, they can decrypt the recorded `m2` to recover the session key `kAB`. With `kAB`, they can then decrypt the transport message `senc{ A . tA }kAB`, violating its secrecy.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The adversary can compromise past sessions. After the session ends, the adversary learns the long-term keys `kAS` and `kBS`. By intercepting message `m2` (`senc{ kAB . B . nA . tL . senc{ kAB . A . tL }kBS }kAS`), the adversary can use the compromised key `kAS` to decrypt it and recover the session key `kAB`. With `kAB`, the adversary can then decrypt the recorded application data from messages `m3` and `m4`.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+justification: The protocol is vulnerable to a replay attack. An adversary can capture message 3, `senc{ kAB . A . tL }kBS . senc{ A . tA }kAB`, and replay it to B at a later time. If the ticket's lifetime `tL` has not expired and the timestamp `tA` is still considered valid by B, B will accept the replayed message. B will then believe it has established a new session with A, even though A did not participate in this new instance of the protocol. This violates mutual authentication, as B completes the handshake claiming to talk to A, but A was not a willing participant in that specific handshake.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+<justification>If the attacker compromises the recipient B's long-term key `kBS`, they can intercept a legitimate protocol run initiated by A. From message `m3`, the attacker can decrypt the ticket `senc{ kAB . A . tL }kBS` using the compromised `kBS` to learn the session key `kAB`. The attacker can then forge a new authenticator `senc{ A . t_new }kAB` and send it along with the original ticket to B, successfully impersonating A.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>An adversary can capture message m3, `senc{ kAB . A . tL }kBS . senc{ A . tA }kAB`, and replay it to B. Since the authenticator `senc{ A . tA }kAB` uses a timestamp `tA` for freshness instead of a nonce, B will accept the replayed message as a new valid request from A as long as the replay occurs within the timestamp's validity window. This allows the adversary to impersonate A and initiate a fraudulent session with B.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a replay attack. An adversary can capture message `m3` and replay it to the responder B. If the timestamp `tA` in the authenticator `senc{ A . tA }kAB` is still considered valid by B, B will process the replayed message as a new, distinct session request. This results in B establishing two different responder sessions that share the exact same traffic key (`kAB`) and the same handshake transcript, violating session uniqueness.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+<justification>In message m1, the initiator A sends its identity and the responder's identity B in cleartext to the server S. An adversary can intercept this message and learn the identities of the participants.

@@ -1,0 +1,93 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol Five:
+
+Declarations:
+    h/1;
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number n;
+    Data m;
+    Function h;
+    Symmetric_key kAB; 
+
+Knowledge:
+    A : A, B, kAB;
+    B : A, B, kAB;
+Public:
+    A,B;
+Private:
+    kAB;
+
+Actions:
+    [p1] A -> B (n) : senc{ A . B . n . h(n) }kAB;
+    [p2] B -> A (m) : senc{ m }kAB;
+    [p3] A -> B     : senc{ h(m) }kAB;
+
+Goals:
+    B -> A : n;
+    A -> B : m;
+    n secret between A,B;
+    m secret between A,B;
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol uses the pre-shared symmetric key kAB for encrypting all messages (p1, p2, p3). Both A and B possess kAB, and no new transport data key is derived during the handshake. Since all encrypted communications rely on kAB, honest parties completing the handshake without modification will use the same key (kAB) for transport data.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The protocol uses the long-term symmetric key kAB for encrypting all messages. Transport-Secrecy requires that if the attacker does not initially know the traffic key (kAB here), they cannot learn the private terms (n and m). However, the adversary can corrupt keys after the fact (capability 4), meaning they can later learn kAB. Once kAB is known, the adversary can decrypt the intercepted ciphertexts from p1 (revealing n) and p2 (revealing m), violating the secrecy of n and m. Thus, Transport-Secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol uses the static pre-shared key kAB for encrypting all messages (p1, p2, p3). After the session ends, if the adversary learns kAB (as per the forward secrecy assumption), they can decrypt the intercepted ciphertexts. Decrypting p1's ciphertext reveals n directly, and decrypting p2's ciphertext reveals m directly. Thus, the adversary can reconstruct the cleartext of the application data messages n and m, violating forward secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol fails to ensure mutual authentication. An adversary can act as B (capability 2) by intercepting A's p1 message, decrypting it using B's knowledge of kAB, generating a forged m', encrypting it with kAB to send as p2, and then responding to A's p3 with the forged h(m'). This allows the adversary to complete the handshake with A without B's participation, violating the first mutual authentication condition.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Output not in expected format: "To determine if Protocol Five is secure against Key Compromise Impersonation (KCI), we analyze whether an attacker with knowledge of the shared symmetric key \\( k_{AB} \\) can impersonate an honest party (e.g., A) to the recipient (e.g., B) in a new session. Here’s the breakdown:\n\n### Protocol Overview\nProtocol Five involves three steps:\n1. **[p1]** A sends \\( \\text{senc}\\{A \\cdot B \\cdot n \\cdot h(n)\\}_{k_{AB}} \\) to B.  \n2. **[p2]** B sends \\( \\text{senc}\\{m\\}_{k_{AB}} \\) to A.  \n3. **[p3]** A sends \\( \\text{senc}\\{h(m)\\}_{k_{AB}} \\) to B.  \n\nGoals include B learning \\( n \\), A learning \\( m \\), and secrecy of \\( n \\) and \\( m \\) between A and B.\n\n### Key Compromise Impersonation (KCI) Scenario\nAssume an attacker (Attacker) compromises \\( k_{AB} \\). We evaluate if Attacker can impersonate A to B.\n\n#### Step 1: Impersonating A in [p1]\nAttacker can craft a message mimicking [p1]. They generate a nonce \\( n' \\), compute \\( h(n') \\), and encrypt \\( \\{A \\cdot B \\cdot n' \\cdot h(n')\\} \\) using \\( k_{AB} \\), resulting in \\( \\text{senc}\\{A \\cdot B \\cdot n' \\cdot h(n')\\}_{k_{AB}} \\). This message is structurally identical to a legitimate [p1] message from A.  \n\nWhen B receives this encrypted message, it decrypts it using \\( k_{AB} \\), obtaining \\( A \\cdot B \\cdot n' \\cdot h(n') \\). B verifies \\( h(n') \\) matches the hash of \\( n' \\) (which it does) but cannot authenticate the sender’s identity as A. Symmetric encryption with \\( k_{AB} \\) only confirms the message was encrypted with \\( k_{AB} \\), not that it originated from A (since Attacker also knows \\( k_{AB} \\)). Thus, B accepts the message as valid and proceeds.\n\n#### Step 2: Handling [p2] and [p3]\nAfter accepting [p1], B sends [p2] (\\( \\text{senc}\\{m\\}_{k_{AB}} \\)) to A. Attacker, intercepting this message, decrypts \\( m \\) using \\( k_{AB} \\). They then compute \\( h(m) \\), encrypt it as \\( \\text{senc}\\{h(m)\\}_{k_{AB}} \\), and send [p3] to B.  \n\nB decrypts [p3], verifies \\( h(m) \\) matches the hash of \\( m \\), and completes the protocol. B has no mechanism to detect that [p1] and [p3] were not actually sent by A but by Attacker with \\( k_{AB} \\).\n\n### Conclusion\nThe protocol lacks mechanisms to bind the sender’s identity to the message content in a way that cannot be forged by an attacker with \\( k_{AB} \\). Symmetric encryption alone does not provide sender authentication, as any party with \\( k_{AB} \\) can encrypt messages with arbitrary identities (e.g., A). The nonce \\( n \\) and hash \\( h(n) \\) only validate message integrity, not origin. Thus, an attacker with \\( k_{AB} \\) can successfully impersonate A to B.\n\n**Answer:** Protocol Five is not secure against Key Compromise Impersonation (KCI). An attacker who compromises \\( k_{AB} \\) can impersonate A to B by forging [p1], intercepting [p2], decrypting and reusing \\( m \\), and completing [p3]. Therefore, KCI resistance does not hold."
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol uses a pre-shared symmetric key kAB directly as the traffic key without deriving a session-specific key. The first message (p1) from A to B includes A's and B's identities, but the protocol does not explicitly require B to verify that the decrypted message's sender is indeed A. An adversary could intercept the p1 message, decrypt it (after learning kAB), modify the sender identity (e.g., change A to X), re-encrypt, and send it to B. If B does not check the sender identity in the decrypted message, B might associate the key kAB with X instead of A. Meanwhile, A, having sent the original p1 to B, associates kAB with B. This leads to A and B (honest parties U and V) using the same key kAB but associating it with different peer identities (B and X/Y), causing identity mis-binding.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol lacks nonces, sequence numbers, or session identifiers in its messages. All messages (p1, p2, p3) are encrypted using the long-term symmetric key kAB without any unique per-session values. An adversary can intercept a valid message (e.g., p1: senc{A.B.n.h(n)}kAB) and replay it later. The recipient (B for p1) cannot detect the replay since the decrypted content (A.B.n.h(n)) remains valid and there is no mechanism to track freshness. Thus, honest recipients may accept replayed messages as fresh, violating resistance against replay.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol may be vulnerable if it does not bind session-specific parameters (like nonces, ephemeral keys, or peer identities) into traffic key derivation. For example, if an honest initiator reuses the same ephemeral private key (a) and nonce (N_A) in two distinct sessions, and the responder also reuses their ephemeral private key (b) and nonce (N_B), the shared secret S = (g^a)^b would be identical, and traffic keys derived from S and N_A||N_B would collide. These sessions are distinct as they involve separate execution instances (e.g., after a disconnect) but result in the same traffic key, violating session uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol does not satisfy Channel Binding. An adversary can act as agent A, using A's knowledge (including kAB), to initiate a session with B. This fake session would generate the same transcript (sequence of messages with sender/receiver roles) as a real A-B session. However, the actual peer identities in the fake session (Adv and B) differ from the real session (A and B), violating the requirement that the same transcript implies the same peer identities.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Static identities are sent in the clear in protocol messages, allowing an adversary to directly observe and identify the participants.

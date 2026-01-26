@@ -1,0 +1,104 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol ASW:
+
+Declarations:
+    aenc/2;
+    h/1;
+
+Types:
+    Agent A,B;
+    Number n_1,n_2;
+    Data m;
+    Function h;
+    Mapping pk
+
+Knowledge:
+    A : A, pk(A) , sk(A), m, pk(B), B;
+    B : B, pk(B), sk(B), pk(A), A;
+
+Public:
+    pk(A), pk(B);
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [asw1] A -> B (n_1) : aenc{ pk(A) . pk(B) . m . h(n_1) }sk(A);
+    [asw2] B -> A (n_2) : aenc{ aenc{ pk(A) . pk(B) . m . h(n_1) }sk(A) . h(n_2) }sk(B);
+    [asw3] A -> B       : n_1;
+    [asw4] B -> A       : n_2;
+
+Goals:
+    /* Goals that hold */
+    /* [weakA] A non-injectively agrees with B on m; /*
+    A ->* B : m;
+    /* [weakB] B non-injectively agrees with A on m; */
+    B ->* A : m
+    /* [strongA] A injectively agrees with B on m; */
+    A -> B : m
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol is symmetric in how m is handled: both A and B know m from the outset and it is sent protected inside signatures/encryptions in [asw1] and echoed in [asw2]. There is no branching or key-derivation ambiguity that could make the parties end up with different transport data keys, so whenever an honest A and B complete the run without message modification, they agree on the same m (i.e., the same transport data key) on both sides.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic message is `m`, and the only “traffic key” protecting it on the network is the signing/encryption key `sk(A)` (and then `sk(B)` in the nested encryption of [asw2]). In [asw1] and [asw2], the ciphertexts contain `m` under `aenc{ … }sk(A)` and `aenc{ … }sk(B)` respectively. Since these are modeled as *asymmetric* private keys, and both `sk(A)` and `sk(B)` are initially unknown to the attacker and never revealed, Dolev–Yao cannot derive `m` from the observed ciphertexts. However, `m` is in A’s initial knowledge and thus, under standard symbolic secrecy definitions, already known to the adversary through compromise of A’s state, so transport secrecy (which requires that the attacker does not initially know the transported data) does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not have Forward Secrecy because all messages (including the data m and the nonces) are encrypted or signed only under the parties’ long-term keys sk(A) and sk(B). Once the adversary learns these static private keys after the session, they can decrypt asw1 and asw2 (and see n1, n2, and m), and they already see n1 and n2 sent in clear in asw3 and asw4. Since no ephemeral Diffie–Hellman or other fresh session key is used to protect the application data, compromising long-term keys lets the adversary reconstruct past session plaintexts, violating the given Forward Secrecy definition.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Condition (1) fails: B’s response [asw2] only re-encrypts A’s initial ciphertext plus h(n₂); A then “authenticates” B solely by seeing her own signed blob come back. An active adversary can replay or relay A’s first message to B (or another party) and forward the result back to A without ever being B, so A can complete the handshake “with B” when B did not participate as the peer in that run.
+
+no  
+Condition (2) fails: The established “channel” binds only to the nonces and the static values pk(A), pk(B), m through signed/encrypted blobs, but there is no unique channel/session identifier nor protection against replay of old traffic. An attacker who later learns a long-term key (or relays messages across concurrent sessions) can cause A or B to accept plaintexts as fresh messages “from” the peer on that channel that the peer did not intentionally send in that session.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Compromise of B’s long‑term key sk(B) lets the adversary impersonate *any* A to B: the adversary can construct a message of the form in [asw2] using sk(B), choosing arbitrary `pk(A)`, `m`, `h(n_1)`, and `h(n_2)` values consistent with what B expects. Because B only checks signatures under its own long‑term key and embedded public keys, and there is no uncompromised secret from the alleged peer that B can verify, B can be tricked into accepting messages as if they came from some honest A even though A’s own long‑term key is not compromised.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is vulnerable to identity mis-binding / UKS attacks because the responder (B) does not include its own identity (or a role-binding) in the cryptographically protected data it returns in [asw2]. An active adversary can replay or relay [asw1] from A to a different honest responder B′, get [asw2] from B′, and forward it to A as if it came from B. A will accept the session and bind the key to identity “B”, while B′ will bind the same key to identity “A”. Thus A and B′ share the same session/traffic key but disagree on the peer’s identity, enabling an unknown key-share.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+An attacker can replay old values of `n_1` or `n_2` (and the corresponding encrypted messages) because the protocol never binds these nonces to a unique session identifier or checks that each `(n_1, n_2)` pair is used only once. Thus, previously accepted protocol messages can be accepted again in later runs as if they were fresh.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol reuses the same fixed data m and long-term keys, and the encryption has no explicit nonce/ephemeral in the ciphertext. If A repeats asw1 with the same n₁ (e.g., nonce generator collision or reuse) then the inner message `aenc{ pk(A).pk(B).m.h(n₁) }sk(A)` is identical in both runs. B’s reply asw2 adds only a fresh h(n₂) inside, so two distinct responder sessions with the same n₁ but different n₂ share the same handshake transcript prefix and lead to the same derived “traffic key material” from m, pk(A), pk(B), and h(n₁). Thus, logically different sessions can end with the same traffic key / transcript, violating Session Uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol does not bind the session to the identity of the *current* peer or to fresh session identifiers: both flows [asw1] and [asw2] are just signed encryptions of (pk(A), pk(B), m, h(n₁), h(n₂)) with long-term keys, and the final transcript only contains (n₁, n₂) in clear.  
+
+An active adversary can replay previously recorded ciphertexts (or splice messages between different concurrent runs) so that two different parties or two different sessions end up with the same final transcript (same n₁, n₂) while having different internal views (e.g., different peers or different run instances). Thus equal transcripts do not guarantee equal peer identities/roles or uniquely bound session state.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The protocol does not satisfy Identity Hiding because the ciphertext in [asw1] and [asw2] explicitly contains `pk(A)` and `pk(B)` as plaintext fields inside the encrypted/signature-protected data. An eavesdropper can see which public keys (and thus which static identities) are involved in a session by later learning the private keys and decrypting recorded traffic.

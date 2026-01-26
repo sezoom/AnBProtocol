@@ -1,0 +1,123 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 4
+Goals violated (no)    : 6
+Success rate           : 40.0% yes / 60.0% no
+========================================
+
+Protocol: ISO_onepass_symm # Verified & Certified
+
+# Note that this protocol has a trivial replay attack.  We thus
+# specify only weak authentication as goal (not considering replay).
+# The FP-module of OFMC currently does not handle injective
+# authentication
+
+Declarations:
+    senc/2;
+
+Types:
+       Agent   A, B;
+       Number  nA;
+       Data text1;
+       Symmetric_key kAB;
+
+Knowledge:
+    A : A, B, kAB, text1;
+    B : B, A, kAB;
+
+Public:
+    A,B;
+Private:
+    kAB, text1;
+Actions:
+    [msg1] A -> B (nA) : senc{nA . B . text1}kAB;
+
+Goals:
+    M secret between A,B;
+    B ->* A : NA . B . M;
+
+ChannelKeys:
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol uses a pre-shared symmetric key `kAB`. By definition, both the initiator (A) and the responder (B) are assumed to possess this same key from the start, as specified in the `Knowledge` section. A uses `kAB` to encrypt, and B uses the same `kAB` to decrypt.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning: (not provided)
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol's confidentiality relies entirely on the long-term pre-shared symmetric key `kAB`. According to the definition, the adversary learns this key after the session ends. With `kAB`, the adversary can decrypt the recorded message `senc{nA . B . text1}kAB` and recover the application data `text1`. The protocol does not generate any ephemeral session keys to protect past sessions.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The protocol is one-way. A sends a message to B, but B never sends any message back to A. Therefore, A has no way to authenticate B's presence or participation in the protocol. This is unilateral authentication, not mutual.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+<justification>The attacker compromises the recipient B's long-term key, which is the shared symmetric key kAB. Since the message from A to B is authenticated solely with this key, the attacker can forge a valid message `senc{nI . B . textI}kAB` and send it to B. B will decrypt it and accept it as a legitimate message from A, allowing the attacker to successfully impersonate A to the compromised B.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable because the sender's identity is not included in the encrypted message. A receiver infers the sender's identity from the key used for decryption. This leads to an identity mis-binding attack if two different pairs of users are assigned the same symmetric key.
+
+**Attack Scenario**
+
+1.  **Session/Traffic Key Computation:**
+    The protocol does not compute a session key. It uses a pre-shared long-term symmetric key, `kAB`, as the traffic key for the entire exchange.
+
+2.  **Identity Mis-binding Scenario:**
+    Let's assume a faulty key distribution where two different pairs of principals are assigned the same key.
+    - Honest party `A` is configured with key `K` for communication with honest party `B`.
+    - Honest party `B` is configured with the same key `K` but is led to believe it is for communication with a different party, `C`.
+
+3.  **Message Trace and Explanation:**
+
+    *   **Setup:**
+        *   Honest party `A`'s knowledge: `A, B, K, text1`
+        *   Honest party `B`'s knowledge: `B, C, K`
+        *   `A` wants to send a secret message to `B`.
+
+    *   **Trace:**
+        `1. A -> B: senc{nA, B, text1}_K`
+
+    *   **Explanation:**
+        1.  `A` constructs the message `senc{nA, B, text1}_K` and sends it to `B`. From `A`'s perspective, this is a secure message for `B`.
+        2.  `B` receives the message. `B` knows it shares key `K` with `C`.
+        3.  `B` successfully decrypts the ciphertext using key `K`, revealing the plaintext `(nA, B, text1)`.
+        4.  `B` checks that the recipient identity in the message (`B`) matches its own. The check passes.
+        5.  Since decryption succeeded with the key `B` associates with `C`, `B` incorrectly concludes that the message originated from `C`.
+
+    *   **Result:**
+        *   `A` (U) believes it has a secure session with `B` (X), using key `K`.
+        *   `B` (V) believes it has a secure session with `C` (Y), using the same key `K`.
+        *   The condition for a UKS attack holds (`Y != U`, i.e., `C != A`). `B` has mis-bound the identity of its peer.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>The recipient B has no mechanism to verify the freshness of the message. An adversary can capture the message `senc{nA . B . text1}kAB` and replay it to B at a later time. B will decrypt and accept the replayed message as if it were a new, legitimate message from A, as the nonce `nA` is not challenged or checked against a list of previously seen nonces.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+An adversary can replay the message from A to B, causing B to start a new responder session. This results in two distinct honest responder sessions corresponding to the same single handshake transcript, violating session uniqueness.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning: (not provided)

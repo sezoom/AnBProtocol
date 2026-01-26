@@ -1,0 +1,102 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol ISO_threepass_mutual_symm:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number NA,NB;
+    Data Text2,Text4,tagITMS1,tagITMS2,tagITMS3;
+
+Knowledge:
+    A: A, B, kAB;
+    B: B, A, kAB;
+
+Public:
+    A,B;
+Private:
+    kAB;
+Actions:
+    [m1] B -> A (NB) : tagITMS1 . NB;
+    [m2] A -> B (NA) : senc{ tagITMS3 . NA . NB . B . Text2 }kAB;
+    [m3] B -> A      : senc{ tagITMS2 . NB . NA . Text4 }kAB;
+
+Goals:
+    B ->* A : Text2;
+    A ->* B : Text4;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both sides use the same pre-shared symmetric key kAB for all encryptions/decryptions; if no message is modified and both complete, A must decrypt m3 with kAB and B must decrypt m2 with kAB, so the same transport data key (kAB) is used on both sides, implying correctness.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+The traffic key is the symmetric key **kAB** used in messages **[m2]** and **[m3]**. The transport messages carrying private/Data terms are:
+- **[m2]**: `senc{ tagITMS3 . NA . NB . B . Text2 }kAB` (contains **Text2**)
+- **[m3]**: `senc{ tagITMS2 . NB . NA . Text4 }kAB` (contains **Text4**)
+
+With honest endpoints and the attacker not initially knowing **kAB**, the Dolev–Yao attacker can intercept/replay/modify but cannot decrypt `senc{…}kAB` without **kAB** (ideal cryptography). Neither **[m1]** nor any other message reveals **kAB**, so **Text2** and **Text4** are not learned from the channel traffic; thus Transport-Secrecy holds under the stated condition.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+Because all application data (Text2, Text4) is protected only by the long‑term pre‑shared symmetric key kAB (messages [m2] and [m3] are senc{…}kAB). Under the given FS definition, after the session ends the adversary learns kAB; having recorded the ciphertexts, they can then decrypt them and recover Text2 and Text4. Therefore previously completed sessions are not confidential against post‑compromise key revelation, so Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+B’s first message is unauthenticated plaintext (`tagITMS1.NB`). An active attacker can intercept it, start a session with A using that NB, get A’s encrypted `[m2]` (which A binds only to “B” inside the ciphertext), and forward it to B. B will accept and send `[m3]`, which the attacker forwards to A. Thus A can complete claiming peer B even though B never participated with A as its intended peer (classic unknown key-share / misbinding due to missing authenticated identity on the initial message and no explicit key confirmation tied to peer identity from B).
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Because if the adversary compromises the long‑term symmetric key `kAB` (the recipient’s static key), they can fabricate valid ciphertexts in both directions: after seeing `[m1]` they choose any `NA` and send `[m2] = senc{tagITMS3 . NA . NB . B . Text2}kAB` to `B`, who will accept it as coming from `A` since only knowledge of `kAB` is checked. Likewise, they can impersonate `B` to `A` by sending `[m3] = senc{tagITMS2 . NB . NA . Text4}kAB`. Thus KCI enables peer impersonation to the compromised recipient and the authentication goals fail.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+Protocol uses the pre-shared static key kAB as the sole traffic/session key (no key derivation from NA/NB/identities/roles). Since kAB is the same regardless of which peer is believed, an active attacker can cause unknown key-share by relaying:
+
+1) B→I(A): tagITMS1·NB
+2) I(B)→A: tagITMS1·NB   (A thinks peer=B)
+3) A→I(B): senc_kAB(tagITMS3·NA·NB·B·Text2)  (I forwards unchanged)
+4) I(A)→B: senc_kAB(tagITMS3·NA·NB·B·Text2)  (B thinks peer=A)
+5) B→I(A): senc_kAB(tagITMS2·NB·NA·Text4)
+6) I(B)→A: senc_kAB(tagITMS2·NB·NA·Text4)
+
+Both A and B accept because ciphertexts verify under kAB and nonces match, but kAB is not bound to the actual peer identity; the adversary can make each side associate the same key with a different “partner” in their local session context (mis-binding/UKS).
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+B’s first message `[m1]` is just `tagITMS1 . NB` in the clear and is not authenticated or bound to a session; an attacker can record and replay a previously sent `(tagITMS1, NB)` to A, causing A to accept it again as the start of a “fresh” run and respond with a valid `[m2]` for that replayed `NB` (A has no replay-detection state). This violates “any protocol message sent may be accepted at most once by a given recipient.”
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+An attacker can replay the responder’s first message `[m1]` (`tagITMS1.NB`) to A multiple times (or delay/reorder it), causing A to start two distinct initiator sessions with the same peer B and the same received `NB`. If A then chooses the same `NA` again across those sessions (the model does not enforce freshness/uniqueness of `NA`), both sessions produce the identical handshake message `[m2] = senc{tagITMS3.NA.NB.B.Text2}kAB`, hence the same handshake transcript and (since the only secret is the long‑term `kAB`) the same implied traffic key material. This yields session merging/duplication: two logically distinct initiator sessions map to the same transcript/traffic key.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+B’s first message `tagITMS1.NB` is unauthenticated and not cryptographically bound to B. An active adversary can start two parallel runs with A using the same observed `NB`, causing sessions to end up with the same final transcript (`m1` identical and `m2/m3` valid under the shared key `kAB`) while A’s “view” of the peer/role is not uniquely determined by the transcript (the initiator/peer association can be swapped/replayed). Therefore, equality of transcripts does not guarantee equality of session view, so Channel Binding fails.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+B’s identity is exposed: message m1 is sent in the clear from B to A (tagITMS1 . NB), so any observer learns that B is a participant (sender). In addition, m2’s ciphertext explicitly contains B as a plaintext field (… . NB . B . Text2) under the long-term key kAB; if the adversary later corrupts/learns kAB, they can decrypt recorded traffic and recover B’s identity, so identities are not hidden from traffic transcripts.

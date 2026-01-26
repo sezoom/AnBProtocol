@@ -1,0 +1,102 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol ISO_twopass_mutual_CORR:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B,S;
+    Number NA,NB;
+    Data    Text1,Text2,tagisopubkeytwopmauth1,tagisopubkeytwopmauth2;
+    Mapping pk,sk
+
+Knowledge:
+    A: A, B, pk(A), sk(A), pk(S), tag;
+    B: A,B, pk(B), sk(B), pk(S), tag;
+    S: A,B, pk(S),sk(S);
+Public:
+    pk(A), pk(B), pk(S);
+
+Private:
+    sk(A), sk(B), sk(S);
+
+Actions:
+    [m1] A -> B (NA) :
+        aenc{ A . pk(A) }sk(S) .
+        aenc{ tagisopubkeytwopmauth1 . NA . B . Text1 . tag }sk(A);
+    [m2] B -> A (NB) :
+        aenc{ B . pk(B) }sk(S) .
+        aenc{ tagisopubkeytwopmauth2 . NB . A . Text2 }sk(B);
+
+Goals:
+    B ->* A : Text1;
+    A ->* B : Text2;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+The protocol has A send Text1 and B send Text2 independently; signatures/certificates only authenticate origin, they do not force Text1 = Text2 or derive a common key. Thus an honest initiator and responder who complete the run will generally end up with different transport keys. Only if Text1 and Text2 happen to be the same pre-shared value (not enforced by the protocol) would they share the same key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+m1 contains a certificate aenc{A . pk(A)}sk(S) and a signed payload aenc{tagisopubkeytwopmauth1 . NA . B . Text1 . tag}sk(A); m2 similarly carries Text2 inside aenc{...}sk(B). ChannelKeys is empty (no transport/encryption key). The aenc{...}sk(X) terms are signatures (verifiable with the public pk(X)), not confidentiality protection, so the attacker (Dolev–Yao) can read NA, Text1 and Text2 from the wire. Therefore Transport‑Secrecy for Text1/Text2 does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The application data (Text1 in m1, Text2 in m2) is protected using the parties' static long‑term keys (the messages are aenc{...}sk(A) and aenc{...}sk(B)). An active Dolev–Yao adversary can record the protocol transcript. If, after the session ends, the adversary learns the long‑term private keys (sk(A), sk(B), sk(S)), they can decrypt the recorded ciphertexts and recover Text1 and Text2. Because confidentiality depends on static keys rather than ephemeral secrets, forward secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+A does not get evidence that B saw A's nonce NA (m2 does not include NA). An active attacker can replay or inject a previously captured m2 (B's signature over NB, A, Text2) and A will accept it as coming from B for the current run even though B did not participate in that handshake. Hence mutual authentication is not guaranteed.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the authority/server signing key sk(S) is compromised the attacker can forge S‑certificates and therefore impersonate any peer to a recipient. Concretely: the attacker uses sk(S) to create a bogus certificate aenc{A . pk*}sk(S) binding A to an attacker-controlled public key pk*, signs the payload with the corresponding private key, sends those two parts to B; B verifies the certificate (with pk(S)) and the signature (with pk* extracted from the forged certificate) and accepts Text1 as from A. Thus an attacker who learns sk(S) can make a recipient accept messages as if from another honest peer.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+Both messages lack freshness tied to the recipient (no verifier-challenge, timestamps, or session IDs). An attacker can record m1 = {A.pk(A)}sk(S) , {tag...NA.B.Text1...}sk(A) and later replay it to B; B will verify the signatures and the included "B" but has no way to tell NA is old, so B will accept Text1 again. The same applies to m2 replayed to A. Thus replay attacks are possible.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The responder's message (m2) is not cryptographically bound to the initiator nonce NA or to the initiator's particular handshake: m2 contains a signature over (tag..., NB, A, Text2) but it does not include NA or any transcript-derived binding to m1. That allows an active attacker to replay or re-use one honest responder message across multiple honest initiator sessions so that two distinct honest initiator sessions end up using the same responder message / traffic material.
+
+Concrete attack (stepwise):
+1. Honest A runs session S1: it chooses fresh NA1 and sends m1(A→B) containing NA1 and Text1 (signed by A) plus S's cert on A.pk.
+2. Honest B replies with m2 containing NB1 signed by B (and Text2). Attacker records m2.
+3. Later, A starts another honest session S2 with fresh NA2 ≠ NA1 and sends a new m1′.
+4. The attacker replays the recorded m2 to A as if it were B's reply for S2.
+5. A verifies B's signature on m2 (it includes A as recipient) and accepts m2 for its session S2 even though m2 was produced for the earlier initiation S1. S1 and S2 are distinct (different nonces NA1 ≠ NA2, different start times), yet both sessions see the same responder message NB1/Text2 (i.e., the same traffic material).
+
+Because responder output is not bound to the initiator's nonce/transcript, traffic material (e.g. NB/Text2 or any key derived solely from m2) can be reused across distinct sessions. This violates Session Uniqueness.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Both messages carry explicit identity bindings in cleartext within S-signed certificates (aenc{ A . pk(A) }sk(S) and aenc{ B . pk(B) }sk(S)). Because pk(S), pk(A), pk(B) are public, an observer can use the public keys to recover/verify those signed payloads and learn the long-term identities (and the signed A- and B-containing payloads also expose the peer names). Hence an on-path adversary who does not know any private keys can still determine which static identities participate.

@@ -1,0 +1,169 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol nssk:
+
+Declarations:
+    senc/2;
+    f/1;
+
+Types:
+    Agent A,B,S;
+    Number Na,Nb;
+    Data tagNSSK1,tagNSSK2,tagNSSK3,tagNSSK4,tagNSSK5;
+    Symmetric_key kAS,kBS,KAB;
+    Function f;
+Knowledge:
+    A: kAS, B, A,S;
+    B: kBS, A, S, A;
+    S: kAS, kBS, A, B, S;
+
+Public:
+    A,B,S;
+Private:
+    kAS, kBS;
+Actions:
+    [nssk1] A -> S (Na)      : tagNSSK1 . A . B . Na;
+    [nssk2] S -> A (KAB)     : senc{ tagNSSK2 . Na . B . KAB .
+                                     senc{ tagNSSK3 . KAB . A }kBS }kAS;
+    [nssk3] A -> B           : senc{ tagNSSK3 . KAB . A }kBS;
+    [nssk4] B -> A (Nb)      : senc{ tagNSSK4 . Nb }KAB;
+    [nssk5] A -> B           : senc{ tagNSSK5 . f(Nb) }KAB;
+
+Goals:
+    B *->* A : Nb;
+    KAB secret between A,B;
+
+ChannelKeys:
+    K(A,B): KAB;
+    K(B,A): KAB;
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The trusted server S generates a single session key, KAB. It sends KAB to A encrypted with kAS, and to B (via A) encrypted with kBS. Since both honest parties receive the key from the same trusted source without modification, they are guaranteed to possess the same key KAB.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The protocol lacks forward secrecy. An attacker who records a session and later compromises a long-term key (e.g., kAS) can decrypt message 2 to recover the session key KAB. This allows the attacker to decrypt transport messages (e.g., message 4) and learn their contents (e.g., Nb).
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The session key KAB is transmitted from the server S to A encrypted with the long-term key kAS in message [nssk2]. If an adversary records the entire session and later compromises the long-term key kAS, they can decrypt the recorded message [nssk2] to recover the session key KAB. With KAB, the adversary can then decrypt the application data messages [nssk4] and [nssk5].
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a replay attack, breaking mutual authentication. An attacker who compromises a past session key (KAB) and has the corresponding ticket (`senc{ tagNSSK3 . KAB . A }kBS`) can impersonate A to B. The attacker replays the old ticket to B. B, unable to detect the replay, initiates a challenge-response with the attacker using the old key. The attacker, knowing the key, can successfully complete the challenge-response. As a result, B completes the handshake believing it is talking to A, when A has not participated in the session at all.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+<justification>An attacker who compromises B's long-term key `kBS` can intercept a legitimate ticket `{KAB, A}_kBS` sent from A to B. By decrypting this ticket, the attacker learns the session key `KAB`. At a later time, the attacker can replay this same ticket to B to initiate a new session. Since the attacker knows the compromised session key `KAB`, they can successfully answer B's subsequent challenge (`{Nb}_KAB`), thereby impersonating A to the compromised B.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to an identity mis-binding (or Unknown Key-Share) attack. The initiator, A, has no way to be sure that the server's response corresponds to her original request. An active adversary can intercept A's initial request to talk to the adversary, and instead substitute the identity of another honest party, B. If A does not check the identity 'B' in the server's response against her intended peer, she will establish a key that she believes is shared with the adversary, while B believes it is shared with A.
+
+**1. Key Computation**
+
+The session key `KAB` is not computed by the parties A and B. It is generated fresh by the trusted server `S` for each session. The inputs for the server's key generation are the identities of the initiator (A) and the responder (B) from message 1. The key is then distributed to A and B, encrypted with their respective long-term symmetric keys (`kAS` and `kBS`).
+
+**2. Attack Scenario**
+
+An active adversary, Mallory (M), can exploit the protocol to make Alice (A) believe she shares a key with Mallory, while Bob (B) believes he shares the same key with Alice.
+
+-   **Honest party U:** Alice (A)
+-   **Peer identity 'X' from U's perspective:** Mallory (M)
+-   **Honest party V:** Bob (B)
+-   **Peer identity 'Y' from V's perspective:** Alice (A)
+-   **The shared key:** KAB
+
+Here, `X` (Mallory) is not the same as `V` (Bob), fulfilling the condition for a UKS attack (`X ≠ V`).
+
+The attack works as follows:
+1.  Alice decides to initiate a session with Mallory. She sends the first message to the server.
+2.  Mallory intercepts this message and blocks it. Instead, Mallory impersonates Alice and sends a request to the server for a session with Bob, re-using Alice's nonce.
+3.  The server, S, generates a key `KAB` for a session between Alice and Bob and sends the response (message 2) to Alice.
+4.  Alice receives the message. She decrypts it and checks her nonce `Na`, which matches. The protocol specification does not mandate that she check the peer identity `B` in the message against her intended peer, Mallory. She accepts `KAB` as a key to be shared with Mallory.
+5.  Alice then sends the ticket intended for Bob (message 3) to Mallory, as she believes Mallory is her peer.
+6.  Mallory cannot decrypt this ticket, but she forwards it to Bob.
+7.  Bob receives the ticket, decrypts it with his key `kBS`, and extracts the key `KAB` and the initiator's identity, `A`. He now believes he shares `KAB` with Alice.
+8.  Bob and Alice complete the handshake (messages 4 and 5), with Mallory acting as a simple relay.
+
+At the end of the protocol, Alice has a key `KAB` she thinks is for Mallory, and Bob has the same key `KAB` he thinks is for Alice.
+
+**3. Concrete Message Trace**
+
+Let M be the adversary.
+
+-   **A's intended session:** with M
+-   **B's resulting session:** with A
+
+```
+// Step 1: Alice initiates a session with Mallory. Mallory intercepts.
+1. A -> M : tagNSSK1 . A . M . Na
+
+// Step 2: Mallory impersonates Alice, re-uses her nonce, but substitutes B's identity.
+1'. M(A) -> S : tagNSSK1 . A . B . Na
+
+// Step 3: Server responds to Alice with a key for a session with B.
+2. S -> A : senc{ tagNSSK2 . Na . B . KAB . senc{ tagNSSK3 . KAB . A }kBS }kAS
+
+// Alice's check: Alice decrypts, sees her nonce Na is correct. She fails to check that the
+// peer is B, not M. She accepts KAB as a key for M.
+// Alice's state: key=KAB, peer=M.
+
+// Step 4: Alice sends the ticket to the party she thinks she is talking to (Mallory).
+3. A -> M : senc{ tagNSSK3 . KAB . A }kBS
+
+// Step 5: Mallory forwards the ticket to Bob.
+3'. M -> B : senc{ tagNSSK3 . KAB . A }kBS
+
+// Bob's check: Bob decrypts with kBS, gets KAB and A.
+// Bob's state: key=KAB, peer=A.
+
+// Step 6: Bob sends his challenge to Alice, which Mallory intercepts and forwards.
+4. B -> M : senc{ tagNSSK4 . Nb }KAB
+4'. M -> A : senc{ tagNSSK4 . Nb }KAB
+
+// Step 7: Alice responds to the challenge, which Mallory intercepts and forwards.
+5. A -> M : senc{ tagNSSK5 . f(Nb) }KAB
+5'. M -> B : senc{ tagNSSK5 . f(Nb) }KAB
+
+// Result:
+// - Alice has completed a session and believes she shares KAB with Mallory.
+// - Bob has completed a session and believes he shares KAB with Alice.
+// - An identity mis-binding has occurred.
+```
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>An attacker can capture message `[nssk3]`, `senc{ tagNSSK3 . KAB . A }kBS`, and replay it to `B` at a later time. Since this message lacks a nonce or timestamp to prove its freshness, `B` will accept the replayed message and the old session key `KAB` as valid for a new session.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>The third protocol message, `senc{ tagNSSK3 . KAB . A }kBS`, is a ticket that can be intercepted and replayed by an adversary to the responder, B. Since the ticket contains no nonce or other unique identifier, B cannot distinguish a replayed ticket from an original one. An adversary can send the same ticket to B twice, causing B to establish two logically distinct responder sessions (with different internal nonces, e.g., Nb1 and Nb2). Both of these distinct sessions at B will use the exact same traffic key, KAB, which violates the session uniqueness property that a traffic key should be used in at most one responder session at any given honest party.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to the Lowe replay/man-in-the-middle attack. An adversary can intercept an initiator A's request to talk to the adversary, `A, I, Na`, and replay it to the server as a request for A to talk to a victim B, `A, B, Na`. The server's response to A, `senc{... B, KAB, ...}kAS`, contains B's identity. The protocol does not require A to check if the identity B in the response matches her intended peer I. A accepts the key KAB and establishes a session with B, while she intended to talk to I. Therefore, the session key KAB is not bound to the initiator's intended peer identity, which is a violation of channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+In the first message, the identities of the initiator A and the responder B are sent in the clear.

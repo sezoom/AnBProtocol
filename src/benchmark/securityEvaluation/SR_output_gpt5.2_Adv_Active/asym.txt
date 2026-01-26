@@ -1,0 +1,87 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 0
+Goals violated (no)    : 10
+Success rate           : 0.0% yes / 100.0% no
+========================================
+
+Protocol Asym:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B;
+    Number n;
+    Mapping pk,sk;
+
+Knowledge:
+    A: A,B,  pk(A), sk(A), pk(B);
+    B : B,A, pk(B),sk(B),pk(A);
+
+Public:
+    A,B, pk(B), pk(A);
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [a1] A -> B (n) : aenc{ n }sk(A);
+
+Goals:
+    B -> A: n;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+`aenc{n}sk(A)` is an encryption under `sk(A)` (A’s private key), so B cannot decrypt it to obtain `n` (B only knows `pk(A)`). Thus even without modification, A and B cannot both derive the same value/key from this message, so correctness does not hold.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The only message sent is `aenc{n}sk(A)` (type Data/private term `n`), and the “traffic key” used to protect it is `sk(A)`. Since `pk(A)` is public, the attacker can encrypt any chosen value under `sk(A)` and send `aenc{n'}sk(A)` to B. B can decrypt/accept and learn `n'`, so the intended secrecy of transported `n` is not guaranteed (the protocol does not enforce that the transported plaintext is secret/unique from the attacker).
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+Because the only message is encrypted under A’s long-term private key `sk(A)` (`aenc{n}sk(A)`). Under the stated corruption model, after the session the adversary learns all static private keys, including `sk(A)`, so they can decrypt any recorded ciphertext from that session and recover `n`. Therefore past application data is not protected after key compromise, so Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+B cannot authenticate A: the message is encrypted with `sk(A)` (a private key), which is not a valid confidentiality/authentication mechanism here; under the Dolev–Yao model the adversary can block/replace/replay this single message, and there is no response/confirmation from B binding the run to B. Thus an honest initiator A cannot conclude it talked to peer B, and mutual authentication fails.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+B cannot decrypt `aenc{n}sk(A)` because `aenc` requires the receiver’s decryption key (typically `sk(B)`), but the ciphertext is encrypted under `sk(A)`. An active attacker who compromises `sk(B)` (KCI setting for recipient B) also cannot decrypt (since it’s under `sk(A)`) and thus cannot produce/forward a message that makes B accept `n` “from A” as intended; the protocol fails to achieve the stated goal even before considering KCI.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol has no traffic/session key derivation at all (only a single message `aenc{n}sk(A)`), and it does not cryptographically bind the peer identities/roles into anything that B can verify; thus an active attacker can relay or replay `aenc{n}sk(A)` to make B accept `n` as coming from A while A believes it was sent to some other peer (the message contains no recipient identity and is not encrypted/authenticated under B’s identity/key). Hence identity mis-binding/UKS is possible.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+B will accept `aenc{n}sk(A)` whenever it is received; there is no nonce/challenge, timestamp, session identifier, or replay cache to ensure uniqueness. A Dolev–Yao attacker can record a valid ciphertext from A and later replay the exact same message to B, causing B to accept it again in a new session.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+B accepts `n` based solely on the single message `aenc{n}sk(A)` with no session identifier, responder nonce, or freshness check. An active adversary can record one valid ciphertext from an honest run and replay it to B multiple times; each replay yields a distinct responder session (separate local session instances) with the exact same handshake transcript (the one ciphertext) and the same resulting “traffic key”/session value `n`. Thus the protocol violates session uniqueness via responder session duplication/session merging.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+B cannot decrypt/validate `aenc{n}sk(A)` because `aenc` is asymmetric encryption and `sk(A)` is a private key; only A knows `sk(A)`. Thus B cannot recover `n`, so session views/keys cannot be consistently bound to the transcript.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+the message is encrypted under `sk(A)` (i.e., a signature/private-key encryption), so anyone observing the traffic can use the public key `pk(A)` to verify/decrypt and thereby learn that A’s static key/identity participated; thus A’s identity is not hidden from a passive/active observer.

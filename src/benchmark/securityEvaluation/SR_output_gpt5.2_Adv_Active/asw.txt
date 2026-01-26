@@ -1,0 +1,98 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol ASW:
+
+Declarations:
+    aenc/2;
+    h/1;
+
+Types:
+    Agent A,B;
+    Number n_1,n_2;
+    Data m;
+    Function h;
+    Mapping pk
+
+Knowledge:
+    A : A, pk(A) , sk(A), m, pk(B), B;
+    B : B, pk(B), sk(B), pk(A), A;
+
+Public:
+    pk(A), pk(B);
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [asw1] A -> B (n_1) : aenc{ pk(A) . pk(B) . m . h(n_1) }sk(A);
+    [asw2] B -> A (n_2) : aenc{ aenc{ pk(A) . pk(B) . m . h(n_1) }sk(A) . h(n_2) }sk(B);
+    [asw3] A -> B       : n_1;
+    [asw4] B -> A       : n_2;
+
+Goals:
+    /* Goals that hold */
+    /* [weakA] A non-injectively agrees with B on m; /*
+    A ->* B : m;
+    /* [weakB] B non-injectively agrees with A on m; */
+    B ->* A : m
+    /* [strongA] A injectively agrees with B on m; */
+    A -> B : m
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+Neither side derives any shared session/transport key from the transcript (only exchanges/signs/encrypts `m`, `h(n1)`, `h(n2)`, and later reveals `n1`,`n2`). Since no key-derivation function is specified and `m` is initially known to A (and not to B) rather than established as a fresh shared secret, the protocol does not guarantee that an honest initiator and responder will end up using the same transport data key (and there is no PSK established/shared by the protocol to imply correctness).
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The transport messages are the four sends: (1) `aenc{ pk(A).pk(B).m.h(n1) }sk(A)`, (2) `aenc{ aenc{...}sk(A).h(n2) }sk(B)`, (3) `n1`, (4) `n2`. The only term declared private is `sk(A), sk(B)`; the only `Data` is `m`. A natural “traffic key” here is the long‑term secret used by `aenc`, i.e., `sk(A)` for message (1) and `sk(B)` for message (2). Even if the attacker does not initially know these keys, secrecy for `m` fails because `m` is sent inside `aenc{...}sk(A)` and `aenc{...}sk(B)` but `pk(A)` and `pk(B)` are public and `aenc` is used as if it were public‑key encryption while keyed by the private keys, so a Dolev–Yao attacker who knows `pk(A)`/`pk(B)` can open these ciphertexts (equivalently: the construction provides no confidentiality for `m`). Additionally, `n1` and `n2` are sent in clear, so any secrecy claim about those transport messages also fails.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+Because the only protection for the application data `m` is via public‑key encryption under long‑term keys (`aenc{pk(A).pk(B).m.h(n1)}sk(A)` and the nested encryption under `sk(B)`). The nonces `n1,n2` are sent later in clear and do not derive any ephemeral session key. If, after the session, the adversary learns the static private keys `sk(A)` and `sk(B)` (and any PSKs), they can decrypt recorded ciphertexts from `[asw1]` (using `sk(A)`) and/or `[asw2]` (using `sk(B)` then `sk(A)`) to recover `m`. Hence past application data is compromised upon later key compromise, so Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+B can be tricked into accepting without A participating: an attacker can start a session with B by sending `[asw1]` using *their own* signing key but setting the plaintext fields to `pk(A).pk(B).m.h(n1)`; B has no external guarantee that `pk(A)` inside the signed ciphertext matches the signer, and later `[asw3]`/`[asw4]` are plaintext nonces that the attacker can replay/forward, so B may complete “with A” even though A never took part. Likewise, the established “channel” carries `n1,n2` in plaintext, so A can accept a message “from B” (the nonce) that was not intentionally sent by B on that channel (it can be injected/replayed by the attacker).
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises **sk(B)** (recipient’s long-term key), they can impersonate **A to B**: the attacker chooses any \(n_1\), computes \(h(n_1)\), and sends to \(B\) a forged \([asw1]\) ciphertext \(aenc\{pk(A)\cdot pk(B)\cdot m\cdot h(n_1)\}sk(B)\). Since decryption in this model uses the receiver’s key, \(B\) will accept it “as from A” even though A never participated.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+B can be made to accept the same recorded `[asw1]` message multiple times: an attacker replays `aenc{ pk(A).pk(B).m.h(n1) }sk(A)` to B in a new run, and B has no freshness check (no nonce/timestamp/session-id stored or verified) to detect it as a replay. The later steps don’t bind acceptance to a unique session either (A reveals `n1` in clear in `[asw3]`), so the recipient can accept again.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol has no explicit traffic-key computation and no session identifier bound to a run; the only session parameters are nonces \(n_1,n_2\) and \(n_1\) is revealed in clear in [asw3], \(n_2\) in [asw4]. Because the adversary can replay messages, they can create two distinct honest responder sessions at \(B\) with the *same handshake transcript*: replay [asw1] to \(B\) twice, so \(B\) accepts the same signed ciphertext \(aenc\{pk(A).pk(B).m.h(n_1)\}_{sk(A)}\) in two different sessions and replies twice with fresh \(n_2\) values. These are genuinely different sessions at \(B\) (two separate session instances created by two separate receptions of [asw1]) but correspond to the same initiator transcript/message; since any derived “traffic key” would have to be a function of the transcript/parameters, this enables session duplication/merging on the responder side unless additional out-of-model state prevents it.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+An active attacker can replay the first ciphertext from a past run of A→B in a new run (or interleave runs) so that B’s final transcript matches an earlier completed session (same messages 1–4), while A’s “view” (peer/session instance and fresh state) differs. Since the transcript contains only pk(A), pk(B), m, h(n1), h(n2) and later n1,n2 (with no session-unique binding to A’s local instance beyond replayable values), two different sessions can end up with the same final transcript but not the same session view/role mapping, violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+A and B’s static public keys/identities are sent explicitly inside the first ciphertext `aenc{ pk(A) . pk(B) . m . h(n1) }sk(A)` and again in the nested ciphertext in message 2. Under the Dolev–Yao model, ciphertext structure is visible and the encryption/signature key identifies the sender/recipient (it is “encrypted under sk(A)” / “sk(B)”), so an eavesdropper can distinguish which long-term keys/identities participated from the recorded traffic without knowing any static private keys.

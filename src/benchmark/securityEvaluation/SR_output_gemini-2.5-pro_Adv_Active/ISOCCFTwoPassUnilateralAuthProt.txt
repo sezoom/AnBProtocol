@@ -1,0 +1,110 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 0
+Goals violated (no)    : 10
+Success rate           : 0.0% yes / 100.0% no
+========================================
+
+Protocol ISO_twopass_CCF:
+
+Declarations:
+    mac/2;
+
+Types:
+    Agent A,B;
+    Number NB;
+    Data    Text2,tagISOTCCF1;
+    Symmetric_key skAB;
+    Function f;
+
+Knowledge:
+    A: A, B, skAB;
+    B: B, A, skAB;
+
+Public:
+    A,B;
+Private:
+    skAB;
+Actions:
+    [m1] B -> A (NB) : tagISOTCCF1 . NB;
+    [m2] A -> B      : mac{ NB. B. Text2}skAB . NB . B . Text2;
+
+Goals:
+A *-> B: Text2
+
+ChannelKeys:
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+The protocol is an authentication protocol, not a key agreement protocol. It uses a pre-shared key `skAB` to authenticate a message, but it does not derive or establish a new transport data key for the session.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The data `Text2` is sent in plaintext in message m2.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol sends the application data `Text2` in cleartext in message `m2`. An adversary can simply read the message from the network to learn `Text2`, violating the confidentiality required for Forward Secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The protocol does not provide authentication of B to A. An adversary can initiate the protocol with A by sending a nonce in message [m1], impersonating B. A has no way to verify that this message originated from B, as it contains no secret information. A will then proceed to send message [m2], completing its part of the protocol under the false belief that it is communicating with B, when B was never involved.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+The attacker compromises the recipient B's long-term key skAB. Since this key is symmetric and also known by A, the attacker can use skAB to forge the MAC in message m2. The attacker can intercept B's nonce NB from m1, create a message with arbitrary Text2, compute the MAC mac{NB. B. Text2}skAB, and send it to B. B will validate the MAC successfully and accept the message, thus believing it came from A.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to an identity mis-binding attack because the responder's identity (A) is not included in the authenticated message (m2). If an initiator (B) shares the same symmetric key with two different parties (A and C), an adversary can perform the following attack:
+1. B initiates a session with A by sending a nonce `NB`.
+2. The adversary intercepts this message and forwards `NB` to C.
+3. C, believing B initiated a session with it, responds with a valid MAC computed using its key.
+4. The adversary forwards this response to B.
+B will accept the message, as the MAC is valid (since the key is the same) and all other information is correct. However, B will believe it has completed a session with A, while in reality, it has completed it with C. This creates a mismatch in the perceived peer identity.
+
+**Attack Trace:**
+
+*   **Setup:** Three honest parties A, B, C. B shares the same symmetric key `sk` with both A and C (i.e., `skAB = skCB = sk`). The Adversary is I.
+
+*   **Trace:**
+    1.  `B -> A: NB` (B initiates a session with A).
+    2.  `I(A) -> C: NB` (I intercepts the message and redirects it to C).
+    3.  `C -> B: mac{NB. B. Text2}sk . NB . B . Text2` (C believes B initiated with it, so it computes a valid response and sends it to B).
+    4.  `I(B) -> B: mac{NB. B. Text2}sk . NB . B . Text2` (I forwards C's response to B).
+
+*   **Outcome:**
+    *   **B's View:** B successfully verifies the MAC using the key it associates with A (`skAB`). B believes it has established a session and shares `Text2` with A.
+    *   **C's View:** C has responded to an initiation from B. C believes it has established a session and shares `Text2` with B.
+    *   **Mis-binding:** B is mistaken about its peer's identity (it is C, not A). This is a successful Unknown Key-Share attack.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>The protocol lacks a nonce from the initiator A. An attacker can intercept message m1 from B, let A generate a response m2, and then block m2. Later, the attacker can initiate a new session with B by replaying the intercepted m1. When B sends the same nonce NB (if B's nonce generation is predictable or flawed) or if the attacker can trick B into reusing a nonce, the attacker can then replay the previously recorded m2. B will accept it as a valid, fresh message for the new session because the nonce NB in the replayed m2 matches the one B just sent. A more robust attack exists if the attacker initiates the first session with A pretending to be B. Attacker(B) -> A: NB. A -> Attacker(B): mac{NB.B.Text2}skAB.NB.B.Text2. The attacker now holds a valid message from A. The attacker can then wait for a legitimate session B -> A: NB and replay the message it holds. If B happens to generate the same NB, the attack succeeds. The core issue is that A's message is not tied to a specific challenge from B in a way that A can verify liveness. A better design would involve A including its own nonce in the MAC. However, the most direct replay is simply replaying m2 in a later session where B happens to reuse NB.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>The protocol is not secure regarding session uniqueness for the initiator. An adversary can intercept the responder's message `m1` containing the nonce `NB` and replay it to the initiator A. Since the initiator A does not contribute any of its own freshness (e.g., a nonce NA) to the exchange, it cannot distinguish the replayed message from a new, legitimate request. If A processes this replayed request (e.g., with the same `Text2` data), it will generate a second, identical response `m2`. This creates two distinct initiator sessions that correspond to the exact same handshake transcript, which is a violation of session uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+<justification>The protocol does not satisfy Channel Binding because the responder's identity (A) is not included in the MAC of the second message. This allows for an identity misattribution attack. If an agent B shares the same symmetric key with both A and another agent C, an adversary can intercept a session initiation from B to C, redirect it to A, and then forward A's response back to B. B will accept this response as coming from C, since the MAC will verify with the shared key. Consequently, A's session and B's session will have identical transcripts, but A will believe its peer is B, while B will believe its peer is C, violating the Channel Binding property.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The identity of agent B is sent in the clear in the second message.

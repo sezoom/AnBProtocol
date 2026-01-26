@@ -1,0 +1,107 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol TLS:
+
+Declarations:
+    aenc/2;
+    senc/2;
+    hash/1;
+    prf/3;
+Types:
+    Agent A,B,S;
+    Number NA,NB,Sid,PA,PB,PMS;
+    Data tagTLS1,tagTLS2,tagTLS3,tagTLS4;
+    Function hash,clientK,serverK,prf;
+    Mapping pk,sk
+Knowledge:
+    A : A, B, S, pk(A), sk(A), pk(B), pk(S);
+    B : A, B, S, pk(B), sk(B), pk(A), pk(S);
+    S : S, pk(S), sk(S), B, A, pk(A),  pk(B);
+
+Public:
+    pk(A),pk(B), pk(S), A,B, S;
+Private:
+    sk(A), sk(B), sk(S);
+
+Actions:
+    [m1] A -> B (NA,Sid,PA) :
+        A . B . Sid . NA . PA . tagTLS1;
+
+    [m2] B -> A (NB,PB) :
+        B . A . Sid . NA . NB . PB . tagTLS2
+        . aenc{ B . pk(B) }sk(S);
+    [m3] A -> B (PMS)        : aenc{A . pk(A)}sk(s)
+                               . aenc{PMS}pk(B)
+                               . aenc{hash(NB . B . PMS . tagTLS3)}sk(A)
+                               . senc{ hash( A . B . Sid . NA . NB . PA . PB ) }prf(PMS,NA,NB);
+    [m4] B -> A              : senc{hash( A . B . NA . NB . Sid . PA . PB . PMS . tagTLS4)}prf(PMS,NA,NB);
+
+Goals:
+    /*  B authenticates A on prf(PMS,NA,NB); */
+    B -> A : prf(PMS, NA, NB);
+    prf(PMS,NA,NB) secret between A,B;
+
+ChannelKeys:
+    K(A,B): prf(PMS,NA,NB);
+    K(B,A): prf(PMS,NA,NB);
+
+end
+
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both sides compute the channel/transport key as `prf(PMS,NA,NB)` (see `ChannelKeys`), using the same `PMS` (A sends `aenc{PMS}pk(B)` which B decrypts) and the same nonces `NA,NB` exchanged in m1/m2; if messages are not modified and both are honest, these values match on both sides, so the derived key matches.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+Transport messages are the `senc{...}prf(PMS,NA,NB)` parts in **m3** and **m4**; the traffic key is `K(A,B)=K(B,A)=prf(PMS,NA,NB)`. An active Dolev–Yao attacker who does not initially know `prf(PMS,NA,NB)` cannot derive it because it requires `PMS`, and `PMS` is sent only as `aenc{PMS}pk(B)` in **m3**, which is not decryptable without `sk(B)` (private). Therefore the attacker cannot decrypt the `senc` payloads (including the “private” terms under `hash(...)`) on honest A–B channels, so Transport-Secrecy holds.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The session key is `prf(PMS,NA,NB)` and `PMS` is sent in `[m3]` as `aenc{PMS}pk(B)`. Under the given Forward Secrecy test, after the session ends the adversary learns **all static private keys**, including `sk(B)`. With `sk(B)` the adversary can decrypt the recorded ciphertext `aenc{PMS}pk(B)`, recover `PMS`, recompute `prf(PMS,NA,NB)` (nonces are sent in clear), and then decrypt past application data protected under that key. Hence previously recorded session data is recoverable after long-term key compromise, so Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+B is not authenticated to A: in m2 B sends `aenc{B . pk(B)}sk(S)` (a signature by S on B’s identity/key) but it is not bound to the current session parameters (Sid, NA, NB, PA, PB) and A never sends a “Finished”-style key-confirmation that proves B knows `prf(PMS,NA,NB)`. An active attacker can replay a previously recorded m2 for B into a fresh run, forward A’s m3 to the real B to obtain m4, and relay m4 back to A; then A completes “with B” even though B did not participate as A’s peer in that handshake (unknown-key-share/relay).
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises **B’s long‑term private key sk(B)**, they can impersonate **A to B**: intercept `[m1]`, choose any `NB,PB`, send `[m2]` to A (the “certificate” piece `aenc{B.pk(B)}sk(S)` is public/forwardable), receive `[m3]` from A, then decrypt `aenc{PMS}pk(B)` using `sk(B)` to learn `PMS` and compute `prf(PMS,NA,NB)`. Now they can complete `[m4]` (or send any protected application data) under the derived key, making **B accept as if it shares the session key with A**.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The traffic key is `K = prf(PMS, NA, NB)`, i.e., it depends only on the pre-master secret `PMS` and the nonces `NA, NB` (not on identities/roles/`Sid`/`PA,PB` for key derivation). Since `PMS` is chosen by `A` and sent as `aenc{PMS}pk(B)`, and `NB` is unauthenticated by `B` (only included in `A`’s signature, which `B` never proves to `A`), an active attacker can run two parallel sessions and cause `A` and `B` to derive the same `prf(PMS,NA,NB)` while binding it to different peers by replay/relay of `(NA, Sid, PA)` and swapping `(NB,PB)` across sessions; the “Finished”/MACs use `hash(A.B....)` but are keyed under `prf(PMS,NA,NB)` which is already mis-bound, and there is no explicit key confirmation that binds the peer identity to `K` on both sides.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+Because messages are not bound to a unique session identifier that the recipient can check for freshness, an attacker can replay previously recorded handshake messages (in particular the server-finished-like message `[m4]` is just `senc{hash(...)} prf(PMS,NA,NB)` and contains no explicit nonce/counter/timestamp from the receiver). If the same `prf(PMS,NA,NB)` key (i.e., same `PMS,NA,NB`) is ever reused or forced to repeat across sessions, the replayed ciphertext will verify and be accepted again, so the “accept at most once” replay-resistance property is not guaranteed by the protocol as specified.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol is vulnerable to session duplication because the traffic key is `prf(PMS,NA,NB)` and depends only on `(PMS, NA, NB)`, while the transcript and other session parameters `(Sid, PA, PB)` are *not* inputs to the key derivation. An active Dolev–Yao adversary can replay `m2` to make an honest initiator A start two distinct sessions with the same `NA,Sid,PA` (same `m1`) but receive two different `m2` messages that reuse the same `NB` (replay) and thus force both sessions to compute the same traffic key (once A chooses the same PMS or even with fresh PMS, the responder-side view can be duplicated similarly by replaying `m3`). Moreover, because `Sid` is not bound into the key, two distinct handshakes with different `Sid` but same `(NA,NB,PMS)` yield the same traffic key, enabling session merging: two logically distinct sessions can end with the same `prf(PMS,NA,NB)` even though their transcripts differ (different `Sid`, potentially different `PA/PB`).
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The final transcript does not uniquely bind the peer identities/roles and state to the derived key because the key `prf(PMS,NA,NB)` omits `Sid, PA, PB` (and identities). An active adversary can cause two sessions to end with the same transcript but with different `PA/PB` or `Sid` (or different peer views), while still deriving the same traffic key since only `PMS, NA, NB` determine it; thus channel binding fails.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Static identities/keys are exposed on the wire: m1 and m2 carry `A` and `B` explicitly in clear (`A.B...`, `B.A...`), and m2 additionally reveals `B` via the certificate-like signature `aenc{B.pk(B)}sk(S)` (verifiable with public `pk(S)`). m3 also includes `aenc{A.pk(A)}sk(S)`, revealing `A`. Thus, an eavesdropper can infer which long-term identities participate without knowing any private keys.

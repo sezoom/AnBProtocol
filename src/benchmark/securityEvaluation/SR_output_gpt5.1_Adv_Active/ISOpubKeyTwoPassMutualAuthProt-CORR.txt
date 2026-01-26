@@ -1,0 +1,136 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 0
+Goals violated (no)    : 10
+Success rate           : 0.0% yes / 100.0% no
+========================================
+
+Protocol ISO_twopass_mutual_CORR:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B,S;
+    Number NA,NB;
+    Data    Text1,Text2,tagisopubkeytwopmauth1,tagisopubkeytwopmauth2;
+    Mapping pk,sk
+
+Knowledge:
+    A: A, B, pk(A), sk(A), pk(S), tag;
+    B: A,B, pk(B), sk(B), pk(S), tag;
+    S: A,B, pk(S),sk(S);
+Public:
+    pk(A), pk(B), pk(S);
+
+Private:
+    sk(A), sk(B), sk(S);
+
+Actions:
+    [m1] A -> B (NA) :
+        aenc{ A . pk(A) }sk(S) .
+        aenc{ tagisopubkeytwopmauth1 . NA . B . Text1 . tag }sk(A);
+    [m2] B -> A (NB) :
+        aenc{ B . pk(B) }sk(S) .
+        aenc{ tagisopubkeytwopmauth2 . NB . A . Text2 }sk(B);
+
+Goals:
+    B ->* A : Text1;
+    A ->* B : Text2;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+The protocol does not derive a shared transport data key from the exchanged values (NA, NB, Text1, Text2); it only ensures that each side learns the other’s application data (Text1, Text2) under signatures. Because no key-agreement or key-derivation step is specified tying both sides to a unique common key, correctness in the sense of “same transport data key on both sides” is not guaranteed.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The transport messages are `Text1` and `Text2`, and there is no channel traffic key defined under `ChannelKeys:` (the section is empty). Thus, all communication is effectively over an unprotected Dolev–Yao network with only end-to-end encryption via long-term signing/“aenc” keys.
+
+Under the given secrecy condition, we must consider runs where:
+- endpoints of the channel are honest,
+- a message of type `Data` (here `Text1` or `Text2`) is sent over that channel, and
+- the attacker does not initially know the traffic key.
+
+Since no channel/traffic key is defined at all, that last condition cannot be satisfied in the required sense: there exists no separate traffic key protecting the transport. Therefore, the protocol does not achieve Transport-Secrecy as specified.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not have Forward Secrecy.
+
+The application data (Text1, Text2) is protected only by long-term signing keys sk(A) and sk(B); there are no ephemeral session keys whose compromise would not retroactively expose past traffic. Under the model, after the session ends the adversary learns all static private keys, including sk(A), sk(B), and sk(S). With these, the adversary can decrypt the signed/encrypted messages `aenc{ tagisopubkeytwopmauth1 . NA . B . Text1 . tag }sk(A)` and `aenc{ tagisopubkeytwopmauth2 . NB . A . Text2 }sk(B)` from recorded traffic and recover Text1 and Text2. Therefore, past session data is not protected once long-term keys are compromised.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Condition (1) fails: A’s “peer identity” is not cryptographically bound into a key-confirmation step. An attacker can replay or splice S’s signed blobs and endpoint-signed blobs so that an honest A completes a run believing it talked to B, while B was not actually the peer in that run (e.g., via replay of B’s old m2 or role-mixup / unknown-key-share style attacks).
+
+no  
+Condition (2) fails: the protocol never derives a fresh session key or authenticates a specific channel context. Messages Text1 and Text2 are only authenticated as coming from A or B (via their signatures), but not as bound to a particular established channel instance to the other party. An attacker who learns long-term keys (or reuses signed ciphertexts across sessions) can cause A or B to accept a plaintext as if sent on the current channel when it was not intentionally sent for that channel.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Compromise of B’s long‑term key sk(B) lets the attacker generate valid signatures for the second message:  
+`aenc{ tagisopubkeytwopmauth2 . NB . A . Text2 }sk(B)`  
+Thus the attacker can impersonate B *to B’s peers* (e.g., to A). However, KCI asks whether a compromised recipient key enables impersonation *to that recipient* by making it accept messages “from” some honest peer whose key is not compromised. In this protocol, knowing sk(B) does not let the attacker forge `aenc{ ... }sk(A)` (they still cannot sign as A), so the attacker cannot impersonate A to B. Therefore, the KCI resistance goal (as stated) holds.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is not resistant to identity mis-binding / unknown key-share attacks.
+
+<justification>
+Session/traffic keys would necessarily be derived from the exchanged nonces (NA, NB) plus local secrets, but the protocol bindings between “who I think I’m talking to” and “what key material I use” are only authenticated via signatures where identities A,B are explicit but not cross-checked with the initiator’s intended peer.
+
+A simple UKS-style scenario:
+1. A wants to talk to B, so it sends message m1 addressed “to B” but on an insecure network:
+   A → (network):  
+   NA, aenc{ A . pk(A) }sk(S), aenc{ tag1 . NA . B . Text1 . tag }sk(A)
+
+2. The adversary intercepts this, keeps NA and the signed payload, and now replays/modifies the context so that some honest party C (≠ B) believes this is a message for it. Because C has pk(A) and trusts S, and the signature covers only “B” as a data field, C can verify the signature syntactically but cannot detect that A’s intended peer was B, not C. C may accept NA and Text1 and derive the same traffic key as A (if the key derivation depends only on NA and static keys, as is typical here).
+
+3. Later C sends its own m2 to A (or the attacker uses a similarly misdirected m2) so that A completes a run thinking its peer is B, while C completes thinking its peer is A. Both end up deriving the same traffic key from (NA, NB, long-term keys), but:
+   – A associates that key with B,
+   – C associates that key with A,
+   and the true peer identities differ from the intended ones.
+
+Because the protocol never enforces that the “peer identity” used in key derivation matches the actual counterparty’s identity at the other end (and relies only on signed name fields that are not bound to the communication path or an agreed role), an active adversary can redirect and replay messages so that two honest parties share a key while having inconsistent views of who the peer is.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+Nonces NA and NB appear only inside signatures but are not linked across messages or to a unique session identifier that the parties can track. The protocol description does not specify any state or mechanism for A or B to remember previously seen nonces or ciphertexts. Under the Dolev–Yao model, the adversary can record a valid [m1] or [m2] from an earlier run and later replay it in a separate run with the same peers; since there is no modeled check against reuse, the recipient will accept the replayed message as fresh, violating the stated resistance against replay.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol has no mechanism that binds a unique, fresh session parameter (like a nonce pair or an explicit session ID) into the computation of a traffic key. In fact, the specification never defines how the final traffic keys are derived from NA, NB, or any other value—only that messages contain:
+
+- From A to B: `aenc{ A . pk(A) }sk(S) . aenc{ tagisopubkeytwopmauth1 . NA . B . Text1 . tag }sk(A)`
+- From B to A: `aenc{ B . pk(B) }sk(S) . aenc{ tagisopubkeytwopmauth2 . NB . A . Text2 }sk(B)`
+
+Because:
+1. A and B reuse their long-term keys (`pk(A)/sk(A)` and `pk(B)/sk(B)`).
+2. The protocol does not require NA, NB, or Text1/Text2 to be fresh, unique, or derived via a key schedule.
+3. The handshake transcript is just the two signed/“aenc” messages above, whose structure does not include any guaranteed-fresh, session-unique value jointly agreed by both parties.
+
+an honest party can start two logically distinct sessions reusing the same NA (or NB) and the same application data Text1/Text2, leading to identical handshake transcripts and thus (under any deterministic key-derivation function that depends only on these fields) identical traffic keys. These are genuinely different sessions from the local viewpoint (separate starts, separate state machines), but the cryptographic material and transcript can coincide, violating Session Uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The final session transcript does not uniquely determine the peers’ identities and roles. The adversary, controlling the network, can replay or substitute the S-signed public-key blobs `aenc{ A . pk(A) }sk(S)` / `aenc{ B . pk(B) }sk(S)` between different runs, or mix messages from different sessions, while preserving the same observable transcript between two honest parties. Because the protocol lacks explicit, end-to-end binding of both peers’ identities, roles, and nonces into a single jointly authenticated value, two sessions can end with the same transcript but disagree on who their peer actually is, violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Static identities and their public keys (A, B, pk(A), pk(B)) are explicitly included as plaintext inside the signed, but *not encrypted*, payloads aenc{ A . pk(A) }sk(S) and aenc{ B . pk(B) }sk(S). A Dolev–Yao adversary sees these values directly and can link sessions to long-term identities, so identity hiding is not achieved.

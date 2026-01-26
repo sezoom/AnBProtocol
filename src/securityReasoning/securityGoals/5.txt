@@ -1,5 +1,5 @@
 Resistance against Key Compromise Impersonation (KCI):
-The attacker compromises the static long-term key(s) of some recipient role (for example, a server’s long-term private key or a long-term symmetric key used to authenticate messages to that recipient). The attacker does not compromise the static keys of other honest parties.
+Even if the long-term secret key of an honest party A is compromised (revealed to the adversary), the adversary cannot impersonate any other honest party B to A. Party A will only accept a session as coming from B if B has genuinely participated in that protocol run.
 
 {attackerModel}
 

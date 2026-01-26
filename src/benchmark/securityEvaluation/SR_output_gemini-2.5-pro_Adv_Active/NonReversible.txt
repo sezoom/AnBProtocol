@@ -1,0 +1,111 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 4
+Goals violated (no)    : 6
+Success rate           : 40.0% yes / 60.0% no
+========================================
+
+Protocol NonReversible:
+
+Declarations:
+    senc/2;
+    f/2
+
+Types:
+    Agent A,B;
+    Number NA,NB;
+    Data    tagNonReversible1,tagNonReversible2,tagNonReversible3,tagNonReversible4,tagNonReversible5,tagNonReversible6,tagNonReversible7;
+    Symmetric_key skAB;
+    Function f;
+
+Knowledge:
+    A: A, B, skAB;
+    B: B, A, skAB;
+
+Public:
+A,B;
+Private:
+
+Actions:
+    [m1] B -> A (NB)        : tagNonReversible1 . B . NB;
+    [m2] A -> B (NA . K)    : tagNonReversible2 . A .
+                               senc{ tagNonReversible3 . f{tagNonReversible6, NB} . NA . A . K }skAB;
+    [m3] B -> A             : tagNonReversible4 . B .
+                               senc{ tagNonReversible5 . f{tagNonReversible7, NA} }K;
+
+Goals:
+    A *->* B : NA;
+    B *-> A : NB;
+    K secret between A,B;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The initiator A generates the session key K and sends it to the responder B in message m2, encrypted with the pre-shared key skAB. Since both honest parties share skAB and there is no message modification, B can decrypt the message and extract the exact same key K that A generated.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+<justification> The protocol lacks forward secrecy. An adversary who compromises the long-term key skAB after a session can decrypt the recorded message m2 to learn the session key K. With K, the adversary can then decrypt the transport message m3.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The session key `K` is established by encrypting it with the long-term pre-shared key `skAB` in message `m2`. If an adversary records the protocol run and later learns the key `skAB`, they can decrypt the recorded message `m2` to recover the session key `K`. This allows the adversary to decrypt any application data that was protected by `K`, thus violating Forward Secrecy.
+
+---4: Mutual Authentication ---
+Result: yes
+Reasoning:
+<justification>The protocol satisfies mutual authentication under the Dolev-Yao model.
+1.  **B authenticates A**: B sends a fresh nonce `NB`. It receives message `m2` containing `f{tagNonReversible6, NB}` encrypted with the long-term key `skAB`. Only A could have created this message in response to B's specific challenge `NB`, as only A knows `skAB`. This proves A's identity and liveness to B.
+2.  **A authenticates B**: A sends a fresh nonce `NA` and a new session key `K` in `m2`, encrypted with `skAB`. A then receives message `m3`, which contains `f{tagNonReversible7, NA}` encrypted with the new key `K`. Only an entity that could decrypt `m2` (i.e., the real B) could have learned both `NA` and `K` to construct the correct `m3`. This proves B's identity and liveness to A.
+An active adversary cannot forge or successfully replay messages to break these assurances because they do not possess the secret keys (`skAB` or the session-specific `K`) and the nonces prevent replay attacks between sessions.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+<justification>The attacker compromises the recipient B's long-term symmetric key, `skAB`. When B initiates a session with an honest peer A by sending message `[m1]`, the attacker intercepts it. The attacker can then use the compromised key `skAB` to forge message `[m2]`, `senc{...}skAB`, claiming to be from A. Since the message is correctly encrypted with the key B expects A to use, B will accept it as authentic. This allows the attacker to successfully impersonate the honest peer A to the compromised recipient B.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The identity of the sender in the third message is sent in plaintext and is not cryptographically bound to the encrypted key confirmation. An adversary can intercept this message, replace the sender's identity with their own, and forward it. The receiver (A) will accept the key but will associate it with the adversary's identity instead of the correct peer's identity.
+
+---7: Resistance against Replay Attack ---
+Result: yes
+Reasoning:
+The protocol is secure against replay attacks. Each message is tied to the current session by a fresh nonce.
+- Message 2 contains `f{tagNonReversible6, NB}` encrypted with the long-term key. The recipient B can verify that this message is a response to the specific `NB` it sent in message 1 of the current session.
+- Message 3 contains `f{tagNonReversible7, NA}` encrypted with the fresh session key `K`. The recipient A can verify that this message is a response to the specific `NA` it sent in message 2 of the current session.
+An attacker replaying a message from a previous session (e.g., an old message 2) would be detected because the nonce contained within it would not match the nonce expected by the recipient in the current session.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a session merging attack against the initiator, B. The security of the protocol relies on the function `f` to bind the response message `m2` to the nonce `NB` from message `m1`. However, the properties of `f` are not specified. If `f` is not injective with respect to its second argument (e.g., if `f(x,y)` is a constant function, or `f(x,y) = x`), this binding is broken.
+
+An attacker can exploit this as follows:
+1. Honest party B starts two distinct sessions, `S1` and `S2`, generating fresh nonces `NB1` and `NB2` respectively. B sends `m1(NB1)` and `m1(NB2)`.
+2. The attacker intercepts both, forwards only `m1(NB1)` to A.
+3. A responds with `m2(NA, K)`, which contains `f{tagNonReversible6, NB1}`.
+4. If `f` is a constant function, the value `f{tagNonReversible6, NB1}` is a constant `C`, making `m2` independent of `NB1`.
+5. The attacker forwards this same `m2` message to B for both sessions `S1` and `S2`.
+6. In session `S1`, B checks `f{tagNonReversible6, NB1}` which equals `C`, matching the message. B accepts key `K`.
+7. In session `S2`, B checks `f{tagNonReversible6, NB2}` which also equals `C`, matching the message. B accepts the same key `K`.
+
+As a result, two logically distinct initiator sessions at B are merged and end up using the same session key `K`, which violates session uniqueness.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The protocol sends the identities of the participants, A and B, in the clear. Message m1 reveals B's identity, and message m2 reveals A's identity. An adversary observing the network traffic can directly read these identities.

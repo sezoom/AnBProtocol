@@ -1,0 +1,89 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol ISO_twopass_symm:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number NB;
+    Data    Text2,tagITS1,tagITS2;
+    Symmetric_key skAB;
+
+
+Knowledge:
+    A: A, B, skAB;
+    B: B, A, skAB;
+
+Public:
+    A,B;
+Private:
+    skAB;
+Actions:
+    [m1] B -> A (NB) : tagITS1 . NB;
+    [m2] A -> B      : senc{ tagITS2 . NB . B . Text2 }skAB;
+
+Goals:
+    B ->* A : Text2;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both sides derive/use the same symmetric key `skAB` (pre-shared and identical in their initial knowledge). The responder sends `NB` in `[m1]`, the initiator encrypts `(tagITS2, NB, B, Text2)` under `skAB` in `[m2]`, and the responder decrypts with the same `skAB`; with no message modification, the `NB` checked is the same, so the decrypted `Text2` is consistent on both sides.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The transport message is **m2**: `senc{ tagITS2 . NB . B . Text2 }skAB`, and the traffic key is the symmetric key **skAB**. Since `skAB` is declared **Private** and the attacker does not initially know it, under the Dolev–Yao model they cannot decrypt `m2` to learn `Text2`. The only other message `m1` is plaintext but contains only `NB`, not `Text2` or any private term. Therefore the attacker cannot obtain `Text2`, so the stated Transport-Secrecy condition holds (the given secrecy *query* “B ->* A : Text2” does not match the actual direction of transmission, but it does not create an attack on transport secrecy).
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The only protection for the application data `Text2` is `senc{tagITS2 . NB . B . Text2}skAB` under the long-term pre-shared key `skAB`. Under the given forward secrecy definition, after the session ends the adversary learns all static private keys and any pre-shared keys, hence learns `skAB`. Since the adversary can record `m2` and later decrypt it with `skAB`, they can reconstruct `Text2`. Therefore the protocol does not provide Forward Secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+B’s first message `tagITS1.NB` is unauthenticated, so an active attacker can send their own `NB` to A while pretending to be B. A will then respond with `senc{tagITS2.NB.B.Text2}skAB`, which the attacker can forward to B. B will accept `Text2` as coming from A on the established channel although A never intentionally sent it to B (A’s run was with the attacker’s injected `NB`), so the mutual-authentication conditions fail.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises the recipient’s long-term key (here the shared symmetric key `skAB` known to `B`), they can impersonate `A` to `B` by choosing any `NB` (or replaying one) and sending `[m2]` as `senc{tagITS2.NB.B.Text2}skAB`. Since `B` has no way to distinguish whether the ciphertext was produced by `A` or by the key-compromising attacker, `B` will accept `Text2` as coming from `A` under `skAB`.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+B accepts `Text2` under the long-term symmetric key `skAB` and binds it to peer **A** (since only A is assumed to share `skAB` with B). But A’s response `senc{tagITS2.NB.B.Text2}skAB` is computed solely with `skAB` and attacker-supplied `NB`, and the embedded identity `B` is not cryptographically bound to the actual receiver. An active attacker can run two concurrent sessions with A (posing as different peers) and replay the same `NB` so that A produces the same ciphertext (thus same “traffic key context”/session) while different honest parties can accept it under different assumed peer identities. This enables an unknown key-share/identity mis-binding because the protocol lacks an explicit, authenticated binding of both parties’ identities/roles to the session in a way that each side verifies.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+B’s only accept-critical message is **[m2]**. It is a deterministic encryption under the long‑term key `skAB` of `tagITS2 . NB . B . Text2`, and B has no freshness state (nonce cache/sequence number/timestamp) specified. An active attacker can record a previously valid `[m2]` from A for some `NB` and later replay the exact ciphertext to B; B can decrypt it with `skAB`, see the expected structure/tags, and accept it again in a new run (e.g., after reusing the same `NB`, or simply without any “seen-NB” check). Hence the same protocol message can be accepted more than once by B.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol has no fresh initiator nonce/ephemeral and no key derivation: the only “traffic key” is the long-term symmetric key `skAB`, reused across runs. The responder chooses `NB`, but the adversary can replay `[m1] tagITS1.NB` to make `A` start multiple logically distinct initiator sessions with the same `NB`, producing identical `[m2]` ciphertexts `senc{tagITS2.NB.B.Text2}skAB`. Thus (i) multiple initiator sessions end with the same traffic key (`skAB`) and (ii) they can share the same handshake transcript (same `[m1]` and `[m2]`), causing session duplication/merging.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+B’s view (peer identity) is not bound to the transcript: m1 contains only `NB` and no authenticated identifier for A or B, so an active adversary can deliver `tagITS1.NB` to A as if it came from some other party. A then returns `senc{tagITS2.NB.B.Text2}skAB`, which also does not identify A. Thus two sessions can have the same final transcript (same `NB` and same ciphertext) while the parties’ views differ about who they were talking to, violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+B’s static identity is revealed in clear in message m1 (B -> A), and m2 includes B inside the ciphertext structure; thus an eavesdropper can infer a participating identity from a single session’s traffic.

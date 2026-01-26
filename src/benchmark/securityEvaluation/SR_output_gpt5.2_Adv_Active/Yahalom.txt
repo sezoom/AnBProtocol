@@ -1,0 +1,92 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol Yahalom:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B,S;
+    Number Na,Nb;
+    Symmetric_key KAS,KBS,KAB;
+
+Knowledge:
+    A : A, B, S, KAS;
+    B : B, S, A, KBS;
+    S : A, B, S, KAS, KBS;
+
+Public:
+    A,B,S;
+Private:
+    KAS,KBS;
+Actions:
+    [p1] A -> B (Na) : A . Na;
+    [p2] B -> S (Nb) : B. senc{ A . Na . Nb  }KBS;
+    [p3] S -> A (KAB): senc{ B . NA . Nb . KAB }KAS . senc{A.KAB}KBS;
+    [p4] A -> B      : senc{ A . KAB }KBS . senc{Nb}KAB;
+
+Goals:
+    A -> B : KAB . Na . Nb;
+    B -> A : KAB . Na . Nb;
+    KAB secret between A,B,S;
+
+ChannelKeys:
+    K(A,B): KAB;
+    K(B,A): KAB;
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+If A and B are honest and no message is modified, then the server S generates a single session key KAB and delivers it to A in `[p3]` inside `senc{B.Na.Nb.KAB}KAS` and to B as the “ticket” `senc{A.KAB}KBS` (forwarded unchanged by A in `[p4]`). B accepts only if it can decrypt the ticket under KBS and if `senc{Nb}KAB` decrypts to its own Nb, which binds B’s acceptance to the same KAB that was in the ticket. Therefore both sides end up using the same transport data key KAB.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+Transport-Secrecy fails because the channel traffic key is **KAB** (ChannelKeys: `K(A,B)=KAB`, `K(B,A)=KAB`), but in run step **[p3]** the server sends `senc{A.KAB}KBS` to **A**. Under the Dolev–Yao active model, the attacker can impersonate **A** toward **S** (no authentication on [p1]/[p2]) and obtain that message from **S**; since it is encrypted under **KBS**, the attacker can then forward it to the honest **B**, who decrypts with **KBS** and learns **KAB**. Thus the attacker can cause **KAB** (the traffic key) to become known during the run, and then decrypt any subsequent Data/private traffic protected with **KAB**, violating Transport-Secrecy.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+Yahalom does not have forward secrecy under the given definition because the session key \(K_{AB}\) is transported by the server encrypted under long‑term symmetric keys: \( \{B,Na,Nb,K_{AB}\}_{K_{AS}} \) to A and \( \{A,K_{AB}\}_{K_{BS}} \) to B. After the session ends, the adversary learns \(K_{AS}\) and \(K_{BS}\); with recorded traffic they can decrypt message [p3], recover \(K_{AB}\), then use it to decrypt application data protected under \(K_{AB}\) (and also decrypt \(\{Nb\}_{K_{AB}}\) in [p4]). Hence previously sent application data becomes recoverable after long‑term key compromise, so forward secrecy fails.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Yahalom does not provide full mutual authentication as stated: an active attacker can make **A complete the handshake believing it is with B** using message [p3] (which is encrypted under **KAS**, known only to A and S) **without B having participated in that run** (B’s only required contribution is the “ticket” `senc{A.KAB}KBS`, but B is never cryptographically bound to A’s acceptance). Thus the “if an honest initiator completes claiming peer X, then X participated” condition can fail (unknown-key-share / misbinding style issue).
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises **B’s long‑term key KBS**, they can impersonate **A to B**: choose Na,Nb,KAB, send to B (replaying/forging step [p3]’s second component) `senc{A.KAB}KBS` (encryptable with KBS), then complete [p4] by sending `senc{A.KAB}KBS . senc{Nb}KAB` (computable since attacker chose KAB and knows Nb). B accepts A and the session key, so the peer‑authentication goals fail under KCI.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+B can accept replayed message **[p4]**: an attacker who records a previous valid `senc{A.KAB}KBS . senc{Nb}KAB` can later replay it to **B** in a different run where **B** has (by replay/manipulating earlier messages) ended up with the same `(KAB,Nb)` state; since **[p4]** contains no unique session identifier beyond `Nb` and there is no explicit replay cache/freshness check bound to a single run, the same protocol message can be accepted more than once by the same recipient.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+A can start two distinct initiator sessions using the same Na (the model does not enforce Na freshness/uniqueness beyond being a “Number”), e.g., run1: A→B sends A.Na, run2: A→B sends the same A.Na again. The adversary forwards both to B, who chooses fresh Nb1,Nb2 and contacts S; S returns two different server messages containing KAB1 and KAB2 bound to (Na,Nb1) and (Na,Nb2). The adversary blocks the second and replays the first S→A message to A in both sessions. Since A’s “session lookup” can only match on its local Na (and the message is encrypted under KAS), both initiator sessions accept the same KAB1, yielding two logically distinct initiator sessions with the same traffic key. This violates session uniqueness (session merging via nonce reuse/replay).
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+Yahalom does not satisfy channel binding because the final transcript seen by a party is not guaranteed to uniquely determine the peer’s identity/role and the derived key. In particular, message [p3] to A is only protected under KAS, so A cannot know who initiated the run with S (an active adversary can replay/redirect S’s response from another run). This enables an unknown-key-share style mismatch where A and B can end up with different “views” (different peer association/run state) despite having the same apparent transcript elements, violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+A and B are revealed in cleartext: [p1] sends “A . Na” and [p2] sends “B . …” on the network, so an eavesdropper can directly infer which long-term identities participate. Additionally, the second component of [p3], “senc{A.KAB}KBS”, also encodes A (though encrypted), but identity hiding already fails due to the plaintext identities in [p1]/[p2].

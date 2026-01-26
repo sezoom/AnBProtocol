@@ -1,0 +1,136 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 0
+Goals violated (no)    : 10
+Success rate           : 0.0% yes / 100.0% no
+========================================
+
+Protocol Eight:
+
+Declarations:
+    aenc/2;
+    h/1;
+
+Types:
+    Agent A,B;
+    Number N;
+    Data M;
+    Function h;
+    Mapping pk
+
+Knowledge:
+    A : A, sk(A), pk(A), pk(B), B;
+    B : B, sk(B), pk(B), pk(A), A;
+
+Public:
+    A,B,pk(A), pk(B);
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [step1] A -> B (M) : aenc{ M }sk(A);
+    [step2] B -> A (N) : pk(B) . B . aenc{ N }sk(B);
+    [step3] A -> B     : aenc{ pk(A) . N }pk(B);
+    [step4] B -> A     : h(M . B . N);
+
+Goals:
+ B ->* A : A . M;
+ A ->* B : B . N;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+The protocol does not guarantee correctness. In step 1 and 2 each party signs (aenc{·}sk(·)) rather than encrypts under the peer’s key, so M and N are not jointly bound to a single derived transport key, and there is no specified key-derivation step from M,N or from a unique key-agreement value. An attacker relaying honest messages without modification can still lead to different local key choices because the protocol never defines a common function of shared values as “the” session key; the goals only assert agreement on M and N, not on any derived key, so same-key usage is not ensured.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic keys are the long-term private keys sk(A), sk(B) and the public keys pk(A), pk(B) used for aenc. The transported secret messages are M and N (and the composite pk(A).N) sent over the channel.
+
+In step 1, M is sent as aenc{M}sk(A). Under Dolev–Yao ideal crypto, a ciphertext encrypted with sk(A) is decryptable by the corresponding public key pk(A), which is public. Thus the adversary, who knows pk(A) from the start, can immediately decrypt step 1 and learn M, even without knowing any unknown “traffic key.” Therefore transport-secrecy for M fails.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not provide Forward Secrecy because all encryption in the session is done using static long-term keys only:
+- Step1: `aenc{M}sk(A)` uses A’s static signing/encryption key.
+- Step2: `aenc{N}sk(B)` uses B’s static key.
+- Step3: `aenc{pk(A).N}pk(B)` uses B’s static public key.
+
+Under the given forward secrecy definition, after the session ends the adversary learns all static private keys `sk(A)` and `sk(B)` and has recorded all ciphertexts. With these long‑term keys the adversary can decrypt Step1 and Step2 (and Step3 as needed), thereby recovering `M` and `N`, so they can reconstruct the session’s cleartext application data.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Condition (1) fails: A’s step1 is only a signature (aenc{M}sk(A)) without any binding to B; an attacker can replay it to any host, so an honest A can “complete” a handshake thinking it’s with X while actually interacting with the adversary.
+
+no  
+Condition (2) fails: Later compromise of sk(A) or sk(B) (allowed by the model) lets the adversary forge valid aenc{·}sk(·) and h(M.B.N), so A (or B) can accept messages that appear from B (or A) without those peers intentionally sending them on that channel.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+The protocol is not KCI‑secure: if the attacker compromises B’s long‑term signing/decryption key sk(B), they can generate valid step2 messages (pk(B) . B . aenc{N}sk(B)) that A will accept as coming from B. Thus the compromised recipient (B) can be made to accept messages as if they were sent by some other honest peer, violating KCI resistance.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is vulnerable to identity mis-binding / unknown key-share attacks.
+
+<justification>
+There is no explicit, authenticated binding between the peer’s identity and the agreed session data (M, N) in the key derivation or in the confirmation step:
+
+- The apparent “session key” is derived from h(M . B . N), which includes:
+  - M (from A, but not bound to B’s identity or key),
+  - B (a bare identity string),
+  - N (from B, but not bound to A’s identity or key).
+
+- In step 1, A sends aenc{M}sk(A) to “B”, but this is just an encryption under A’s long‑term key; it does not contain B’s identity or pk(B).
+- In step 2, B sends pk(B) . B . aenc{N}sk(B). A learns B’s identity only as a cleartext label; there is no cryptographic proof that “this B” is the same party bound to any particular pk(B) assumption in A’s view of the world.
+- In step 3, A sends aenc{pk(A) . N}pk(B). This is encrypting pk(A) and N to whichever party the adversary chooses to associate with pk(B). Again, there is no explicit inclusion of B’s identity or role inside the authenticated part that both will later use to derive the same key.
+- In step 4, B only checks h(M . B . N). This confirms consistency of M, B, and N, but not “who” A thinks the peer is.
+
+This allows a UKS scenario:
+
+1. The adversary relays messages so that:
+   - When A runs the protocol, A believes its peer is X (identity/role X, with some pk(X)).
+   - When B runs the protocol, B believes its peer is Y (identity/role Y, with some pk(Y)).
+2. The adversary forwards ciphertexts and cleartext identity strings B so that the values M, B, and N end up the same on both sides.
+3. Both honest parties compute the *same* traffic key K = h(M . B . N) and accept the session, but:
+   - A associates K with peer identity X,
+   - B associates K with peer identity Y,
+   - and at least one of X ≠ B or Y ≠ A holds, making it an unknown key‑share.
+
+The root cause is that the session key derivation (h(M . B . N)) and confirmation do not strongly and unambiguously bind the *cryptographically authenticated* peer identity (including its public key and role) into the key computation. Instead, they rely only on an unprotected identity label “B” and on values M, N not tied to specific peer identities.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol is vulnerable to replay. Messages in steps 1 and 2 (e.g., `aenc{M}sk(A)` and `pk(B) . B . aenc{N}sk(B)`) contain no session-specific nonces or timestamps that link them to a unique run. An attacker can record these and later replay them to B or A, causing the same M or N to be accepted again as valid in a new (or partially new) session, violating the “accepted at most once” requirement.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol has no explicit fresh session parameter: M and N may be reused across runs, and the public-key terms pk(A), pk(B), and identities are static. Thus, two distinct initiator or responder sessions can legitimately use identical values (same M, same N) and follow the same message flow, leading to:
+- identical handshake transcripts, and
+- identical resulting traffic key material (since any key derivation would depend only on M, N, pk(A), pk(B), which can all be reused).
+
+Therefore, an honest party can start two logically distinct sessions whose final traffic keys and transcripts coincide, violating Session Uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+Two sessions can have the same final transcript but differ in peers’ views and keys. In step 2, B sends `pk(B) . B . aenc{N}sk(B)`; in step 3, A encrypts `pk(A) . N` under `pk(B)` without authenticating B’s identity or binding `M` or A’s identity into what B later uses. The final step `h(M . B . N)` is unauthenticated and not tied to the established keys. An active adversary can interleave sessions so that both parties see identical transcripts (same `M`, `N`, hashes) while each associates a different peer or state with them, violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Static identities/keys are directly exposed:  
+- Step 1 uses `aenc{M}sk(A)`; the signature-like encryption under `sk(A)` reveals A’s static identity to any observer who knows public verification keys.  
+- Step 2 sends `pk(B) . B` in the clear, explicitly leaking B’s long-term public key and identity.

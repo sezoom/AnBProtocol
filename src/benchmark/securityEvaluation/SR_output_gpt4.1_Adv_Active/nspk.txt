@@ -1,0 +1,115 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 0
+Goals violated (no)    : 10
+Success rate           : 0.0% yes / 100.0% no
+========================================
+
+Protocol nspk:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B;
+    Number Na,Nb;
+    Data    tagNSPK1,tagNSPK2,tagNSPK3;
+    Mapping pk,sk
+
+Knowledge:
+    A: A, B, pk(A), sk(A), pk(B);
+    B: B, A, pk(B), sk(B), pk(A);
+
+Public:
+    A,B,pk(A), pk(B);
+
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [nspk1] A -> B (Na) : aenc{ tagNSPK1 . Na . A }pk(B);
+    [nspk2] B -> A (Nb) : aenc{ tagNSPK2 . Na . Nb }pk(A);
+    [nspk3] A -> B      : aenc{ tagNSPK3 . Nb }pk(B);
+
+Goals:
+    Na secret between A,B;
+    Nb secret between A,B;
+    A -> B : Na.Nb;
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+The protocol does not guarantee correctness: an active attacker can replay or interleave sessions (the classic Lowe attack), causing A and B to complete the handshake with mismatched Na/Nb values or with different peers than intended. Thus, the initiator and responder may not agree on the same key material, violating correctness.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+Lowe’s attack on NSPK shows that an active adversary can replay the first message to B, impersonate A, and learn Nb. Thus, Nb is revealed to the attacker, violating secrecy for Nb. Transport-Secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+If the adversary learns the static private keys sk(A) and sk(B) after the session ends, they can decrypt all three protocol messages (since all are encrypted only under the long-term public keys). This allows them to recover Na and Nb, and thus reconstruct the cleartext of the session’s application data. Therefore, Forward Secrecy does not hold for NSPK.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification> The NSPK protocol does not satisfy mutual authentication under the Dolev–Yao active adversary model. Specifically, it is vulnerable to Lowe's attack, where an adversary can replay messages and impersonate an initiator to the responder. Thus, an honest initiator may complete the handshake believing it is talking to B, but B did not actually participate as the peer in that session. This violates the first mutual authentication condition.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises B's long-term private key (sk(B)), they can decrypt messages intended for B and also encrypt messages as if they were any party to B. In the NSPK protocol, this allows the attacker to impersonate any honest initiator A to B: the attacker can initiate a session with B, craft messages using B's private key, and make B believe they are communicating with A. Thus, the protocol is not secure against KCI attacks.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The NSPK protocol is **not** resistant to identity mis-binding / UKS attacks.
+
+<justification>  
+In NSPK, the session key (or the shared nonces Na, Nb) is established using only the nonces and public keys, but the peer identity is not cryptographically bound to the session. An active adversary can perform a classic UKS attack as follows:
+
+**Attack Trace (Lowe's attack):**
+1. A → Mallory: aenc{ tagNSPK1 . Na . A }pk(Mallory)  
+   (A thinks she is talking to Mallory, but Mallory will relay this to B)
+2. Mallory → B: aenc{ tagNSPK1 . Na . A }pk(B)  
+   (B thinks he is talking to A)
+3. B → A: aenc{ tagNSPK2 . Na . Nb }pk(A)  
+   (B replies to A, thinking A initiated)
+4. A → Mallory: aenc{ tagNSPK3 . Nb }pk(Mallory)  
+   (A thinks she is finishing with Mallory)
+5. Mallory → B: aenc{ tagNSPK3 . Nb }pk(B)  
+   (Mallory relays to B)
+
+**Result:**  
+- A believes she has established a session with Mallory, using nonces Na, Nb.
+- B believes he has established a session with A, using the same nonces Na, Nb.
+- Both honest parties derive the same session key, but associate it with different peer identities.
+
+**Conclusion:**  
+NSPK is vulnerable to UKS/identity mis-binding attacks because the protocol does not cryptographically bind the peer's identity to the session key derivation.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The NSPK protocol is not secure against replay attacks. An attacker can record the first message from A to B and later replay it to B in a new session, causing B to accept the old nonce Na as fresh and respond with a new Nb. This allows the attacker to impersonate A to B, violating the resistance against replay.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The NSPK protocol is vulnerable to session merging/duplication. The nonces (Na, Nb) are chosen freshly per session, but the protocol does not bind the responder identity in the second message, allowing an active adversary to replay messages and cause two honest initiator sessions (with different Na) to end up with the same handshake transcript or traffic key as a responder session. Specifically, Lowe’s attack shows that two distinct sessions can share the same handshake transcript and traffic key, violating session uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The NSPK protocol does not satisfy channel binding because two different sessions (e.g., one honest and one with a man-in-the-middle) can have the same final session transcript but different peer identities and session keys, due to the well-known Lowe attack. Thus, the transcript does not uniquely bind the session to the correct peers and keys.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+<justification> The initiator A's identity is sent in the clear inside the first message: aenc{ tagNSPK1 . Na . A }pk(B); although encrypted under B's public key, the ciphertext structure reveals that one of the participants is A. An adversary observing the session can see which static public keys are used for encryption and infer the identities involved from the ciphertext structure and key usage. Thus, the protocol does not satisfy Identity Hiding.

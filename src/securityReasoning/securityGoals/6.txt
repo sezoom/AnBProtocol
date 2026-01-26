@@ -1,6 +1,7 @@
 Resistance against Identity Mis-Binding/unknown key-share attacks, where:
-	- Two honest parties end up with the same traffic key for a session,
-	- But at least one of them is mistaken about which peer they share that key with.
+	An adversary causes two honest parties A and B to both accept the same session key K, but:
+        - A believes it shares K with some party X (X ≠ B), and
+        - B believes it shares K with some party Y (Y ≠ A).
 
 {attackerModel}
 

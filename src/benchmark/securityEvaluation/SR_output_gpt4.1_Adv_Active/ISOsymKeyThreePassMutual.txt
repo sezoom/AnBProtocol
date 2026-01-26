@@ -1,0 +1,96 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol ISO_threepass_mutual_symm:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number NA,NB;
+    Data Text2,Text4,tagITMS1,tagITMS2,tagITMS3;
+
+Knowledge:
+    A: A, B, kAB;
+    B: B, A, kAB;
+
+Public:
+    A,B;
+Private:
+    kAB;
+Actions:
+    [m1] B -> A (NB) : tagITMS1 . NB;
+    [m2] A -> B (NA) : senc{ tagITMS3 . NA . NB . B . Text2 }kAB;
+    [m3] B -> A      : senc{ tagITMS2 . NB . NA . Text4 }kAB;
+
+Goals:
+    B ->* A : Text2;
+    A ->* B : Text4;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both the initiator (A) and responder (B) use the same pre-shared key kAB for symmetric encryption and decryption in both directions. Since all messages are encrypted and decrypted with kAB, and the protocol does not modify messages, both parties derive and use the same transport data key (kAB) on both sides, ensuring correctness.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+The traffic key is kAB, which is shared only between honest A and B. All transport messages containing private data (Text2, Text4) are encrypted under kAB using the senc operator. The Dolev–Yao adversary cannot decrypt these messages without knowing kAB, and the model assumes the attacker does not initially know kAB. Therefore, secrecy of the transport messages is preserved under the active adversary model.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+If the adversary learns the long-term symmetric key kAB after the session ends, they can decrypt the recorded ciphertexts from messages [m2] and [m3], thus recovering the cleartext application data (Text2, Text4). Therefore, the protocol does not provide Forward Secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>  
+The protocol does not satisfy mutual authentication. In message [m2], A sends to B: senc{ tagITMS3 . NA . NB . B . Text2 }kAB. However, there is no explicit authentication of A’s identity in the message, and B cannot be sure that the message originated from A and not from an adversary who knows kAB. Similarly, in [m3], A cannot be sure that the message came from B. Since both parties share the same symmetric key kAB, if the key is compromised or if the adversary can act as either party, the protocol does not guarantee that the peer actually participated in the handshake. There is no mechanism (such as nonces tied to identities, or explicit confirmation of peer identity) to ensure that the peer is who they claim to be, nor is there a binding between the session and the peer’s identity. Thus, the mutual authentication condition is not met.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises B's long-term key kAB, they can impersonate A to B: after seeing NB from B, the attacker can craft and send a valid message 2 (senc{tagITMS3 . NA . NB . B . Text2}kAB) for any NA and Text2 of their choice, since they know kAB. B will accept this as if it came from A, violating KCI resistance.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is not resistant to identity mis-binding / UKS attacks.
+
+The session/traffic key is the long-term symmetric key kAB, which is pre-shared between A and B. The protocol does not derive a fresh session key per run; instead, it uses kAB directly to encrypt messages containing nonces and identities.
+
+A UKS/identity mis-binding attack is possible because the protocol does not cryptographically bind the peer's identity to the session in a way that prevents an active adversary from relaying or swapping messages between sessions. For example, an attacker can relay B's initial message (NB) to A, then relay A's response (encrypted under kAB and containing B's identity) to B, possibly swapping identities or replaying messages in such a way that both A and B accept the session, but associate the session with different peer identities. Since the key is static and shared, and the protocol does not authenticate the peer's identity in a way that is bound to the session, both parties may end up with the same key and nonces, but disagree about who the peer is.
+
+Thus, the protocol is vulnerable to UKS/identity mis-binding attacks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification> The protocol does not ensure resistance against replay attacks because the messages in steps [m2] and [m3] are deterministic and do not include any session-unique value that is guaranteed to be fresh for each run. For example, an attacker can record a valid [m2] message (which includes NA, NB, B, and Text2) and replay it in a later session after observing the same NB from B in [m1]. Since the protocol allows NB to be chosen by B and does not guarantee that NB is never reused, or that NA is always fresh and unique, the replayed [m2] could be accepted as valid by B if the same NB is used again. Thus, the protocol is vulnerable to replay if nonces are reused or not checked for freshness, violating the stated resistance property.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol uses a static, pre-shared symmetric key kAB for all sessions between A and B, and does not derive fresh traffic keys per session from unique session parameters (e.g., nonces). Thus, all sessions between A and B use the same traffic key regardless of the nonces exchanged. This allows an honest party to start multiple logically distinct sessions (with different nonces) that all use the same traffic key, violating session uniqueness. Additionally, the handshake transcript is determined by the nonces and messages, but the traffic key remains the same, so two sessions with different transcripts can share the same key.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol does not satisfy channel binding because two sessions with the same final transcript (i.e., same exchanged messages) could correspond to different peer identities or roles, since the protocol does not cryptographically bind the peer identities or roles to the session key or transcript in a way that prevents replay or reflection attacks. For example, an active adversary could replay messages between different parties, and both sessions would have the same transcript but different actual peers or roles, violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The static identities (A, B) are included in the encrypted payloads (e.g., message [m2] contains B in senc{ ... }kAB), but the adversary does not know kAB and thus cannot decrypt them. However, the protocol does not specify any mechanism to hide the identities at the network level: the sender and recipient of each message are explicit in the message flows (e.g., [m1] B → A, [m2] A → B, [m3] B → A). Therefore, an adversary observing the session can directly infer which parties (A, B) are communicating based on message direction and addressing, even without knowing any keys. Thus, the protocol does not satisfy Identity Hiding.

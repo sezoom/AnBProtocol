@@ -1,0 +1,92 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol ISO_twopass_mutual_symm:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number NA,NB;
+    Data    Text1,Text2,Text3,tag,tagITMS1,tagITMS2;
+    Symmetric_key skAB;
+
+Knowledge:
+    A : A, B, skAB;
+    B : A, B, skAB;
+
+
+Public:
+    A,B;
+Private:
+    skAB;
+
+Actions:
+    [m1] A -> B (NA) : senc{ tagITMS1 . NA . B . Text1 . tag }skAB;
+    [m2] B -> A (NB) : senc{ tagITMS2 . NB . A . Text3 }skAB;
+
+Goals:
+    B ->* A : Text3;
+    A ->* B : Text1;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both parties start with the same pre-shared symmetric key `skAB` and all handshake messages are encrypted under `skAB` without modification; thus both sides derive/use the same transport key material (namely `skAB`) when completing the handshake.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+Transport messages are `Text1` (in m1) and `Text3` (in m2), both carried inside `senc{...}skAB`; the traffic key is `skAB`. Under the Dolev–Yao model with honest endpoints and the attacker not initially knowing `skAB`, the attacker can intercept/replay but cannot decrypt `senc` without `skAB`, so they cannot learn `Text1` or `Text3`; thus Transport-Secrecy holds.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+After the session ends the adversary learns the long‑term pre‑shared symmetric key `skAB`. Both application data items (`Text1` in m1 and `Text3` in m2) are encrypted directly under `skAB` with `senc{...}skAB`, with no ephemeral Diffie–Hellman or per‑session derived key that remains unknown after compromise. An active adversary can record the ciphertexts during the run and later, upon learning `skAB`, decrypt them and recover `Text1` and `Text3`. Therefore forward secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol lacks key confirmation and message binding. An active Dolev–Yao adversary can reflect/replay A’s first ciphertext back to A so A “completes” believing it talked to B without B participating. Also, after the handshake there is no channel key derived from NA/NB and no per-message authentication tied to the established session, so A accepting a plaintext “from B” is not guaranteed to have been intentionally sent by B on that channel.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Compromising `skAB` lets the attacker create valid encryptions for both directions. Since there is no additional peer-specific authentication beyond possession of `skAB`, the attacker can send `[m1]` to `B` as `A` (and `[m2]` to `A` as `B`) by choosing fresh nonces and any `Text1/Text3`. The recipient will accept these as coming from the honest peer, so KCI resistance does not hold.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+B’s acceptance of `m1` is not tied to any freshness check from B (there is no B-generated nonce/challenge included in `m1`, and `m2` does not reference `NA`). An active adversary can record a previously valid `m1 = senc{tagITMS1·NA·B·Text1·tag}skAB` and later replay it to B; since B cannot distinguish replayed `NA` from a fresh one (absent explicit anti-replay state/timestamps/session IDs), B may accept it again as a new run. Similarly, a recorded valid `m2` can be replayed to A, since `m2` is not linked to `NA` or a session identifier, so A may accept it again in a different session.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol has no session-specific traffic key derivation at all: both messages are encrypted directly under the long-term symmetric key `skAB`, so every run uses the same “traffic key” (`skAB`). Therefore, an honest party can run two logically distinct initiator (or responder) sessions that end with the same traffic key simply by executing the protocol twice with fresh nonces.
+
+Moreover, handshake transcripts are not unique: the adversary can replay a previously recorded `[m1]` (and/or `[m2]`) ciphertext verbatim. Because freshness of `NA/NB` is not checked/encoded in an authenticator outside the encryption and there is no explicit session identifier, the same transcript can correspond to multiple distinct local sessions (e.g., B accepts the same replayed `[m1]` in a new session and responds again), violating “at most one honest session per transcript.”
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+A’s view is not bound to B’s identity: message 2 contains `A` but no `B`, and neither message includes an authenticated binding of the peer identity/role to the transcript beyond what an attacker can replay. Thus an active adversary can replay a previously recorded `m2` ciphertext back to `A` in a different run (or relay between runs) so that two sessions end with the same transcript for `A` while `B`’s session state/peer mapping differs (or no matching `B` session exists), violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Both messages are encrypted under the long-term shared static key `skAB`, so a passive/active adversary without static keys cannot decrypt; however the ciphertexts still reveal (at least) the communicating pair/identity via the *static key used*: observing that the same pre-established PSK `skAB` successfully protects this session links the session to that specific long-term key (and thus to the associated identities). Additionally, the ciphertext plaintext explicitly contains `A`/`B`, which would be revealed if `skAB` is learned later from recorded traffic.

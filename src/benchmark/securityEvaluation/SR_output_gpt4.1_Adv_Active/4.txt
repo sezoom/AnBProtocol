@@ -1,0 +1,97 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol Four:
+
+Declarations:
+    g/0;
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number x, y, N1, N2;
+
+Knowledge:
+    A: A,B, g();
+    B: A,B,g();
+
+Public:
+    g(),A,B;
+
+Private:
+
+Actions:
+    [m1] A -> B (x, N1) : g()^x . N1;
+    [m2] B -> A (y, N2) : g()^y . senc{N1}(g()^x)^y . N2;
+    [m3] A -> B         : senc{N2}(g()^y)^x;
+
+Goals:
+    A ->* B : N1
+    B ->* A : N2
+    (g()^x)^y secret between A,B;
+
+ChannelKeys:
+    K(B,A) = (g()^x)^y;
+    K(A,B) = (g()^y)^x;
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol guarantees correctness: both the initiator (A) and responder (B) compute the same transport data key, since (g()^x)^y = (g()^y)^x by properties of exponentiation in Diffie-Hellman. Thus, both sides use the same key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic key (g()^x)^y is sent in the clear in message [m1] as g()^x and in [m2] as g()^y. Since the Dolev–Yao adversary controls the network, they can intercept both g()^x and g()^y, and compute (g()^x)^y = (g()^y)^x. Therefore, the attacker can derive the traffic key and break transport secrecy.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+If the adversary learns the static private keys (x and y) after the session, they can compute the session keys (g()^x)^y and (g()^y)^x from the public values g()^x and g()^y that were sent in the clear. This allows them to decrypt the session’s application data, so Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>  
+Protocol Four does not satisfy mutual authentication under the Dolev–Yao active adversary model. Specifically, there is no binding in the protocol messages between the Diffie-Hellman values (g()^x, g()^y) and the identities of A and B. An active adversary can perform a man-in-the-middle attack by intercepting and substituting their own Diffie-Hellman values, causing both honest parties to believe they are talking to each other when in fact they are sharing keys with the adversary. Thus, an honest initiator may complete the handshake believing they are talking to X, but X may not have participated as the peer.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises B's long-term key (e.g., learns B's static private key y), they can impersonate any honest A to B. The attacker can choose any x, compute (g()^x)^y, and complete the protocol with B, making B believe it is communicating with A. Thus, the protocol is not secure against KCI.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is **not** resistant to identity mis-binding / UKS attacks.
+
+<justification>
+The session key (g()^x)^y is computed from ephemeral DH exponents x (from A) and y (from B), but **no party identities are cryptographically bound to the key derivation or authenticated in the protocol messages**. An active adversary can relay messages between two honest parties (A and B), or between an honest party and itself, or swap messages between sessions, so that both honest parties derive the same key but associate it with different peer identities. For example, the adversary can intercept A's [m1] and forward it to B as if it came from a different party, or replay B's [m2] to another party. Since the protocol does not authenticate the peer's identity in the key derivation or in the encrypted payloads, both parties may accept the session and derive the same key, but disagree about who the peer is. This is the classic UKS/identity mis-binding vulnerability.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol is not secure against replay attacks because the nonces N1 and N2 are sent in the clear or encrypted only under ephemeral keys, and there is no explicit session binding or unique session identifier. An attacker can record [m1] or [m2] and replay them in a new session, causing the recipient to accept old nonces or keys as fresh, since nothing in the protocol prevents reuse of old values or links messages to a unique session.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+If the initiator (A) reuses the same ephemeral exponent x and nonce N1 in two different sessions (e.g., due to poor randomness or implementation error), and the responder (B) chooses different y, N2 in each session, then the traffic key (g()^x)^y will be different for each session. However, if both x and N1 are reused and B also reuses y and N2 (e.g., due to replay or state confusion), then two logically distinct sessions (with different session intentions or times) can end up with the same traffic key and handshake transcript. The protocol does not bind the session to unique, fresh values or explicit session identifiers, so session uniqueness is not guaranteed.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol does not satisfy channel binding because two different sessions (with swapped roles or replayed nonces) can produce the same final session transcript (the same exchanged messages), but the parties may have different views of the session (e.g., mismatched peer identities or roles) and derive different session keys (K(A,B) ≠ K(B,A)). Thus, the transcript alone does not uniquely bind the session state, roles, and keys.
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning:
+In Protocol Four, the static identities (A, B) are not sent in the clear in any protocol message. The only values sent are Diffie-Hellman exponentials (g()^x, g()^y), nonces (N1, N2), and symmetric encryptions of nonces under ephemeral Diffie-Hellman keys. There are no signatures, certificates, or ciphertexts that encode the static identities or keys. The adversary, observing the protocol, cannot infer which static long-term keys or identities are participating in the session unless they later compromise a party. Thus, the protocol satisfies Identity Hiding.

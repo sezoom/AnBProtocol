@@ -1,5 +1,6 @@
  Resistance against Replay:
  Any protocol message sent may be accepted at most once by a given recipient.
+
 {attackerModel}
 
 === Input ===

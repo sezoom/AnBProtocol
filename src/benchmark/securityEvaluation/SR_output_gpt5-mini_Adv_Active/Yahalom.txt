@@ -1,0 +1,93 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 6
+Goals violated (no)    : 4
+Success rate           : 60.0% yes / 40.0% no
+========================================
+
+Protocol Yahalom:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B,S;
+    Number Na,Nb;
+    Symmetric_key KAS,KBS,KAB;
+
+Knowledge:
+    A : A, B, S, KAS;
+    B : B, S, A, KBS;
+    S : A, B, S, KAS, KBS;
+
+Public:
+    A,B,S;
+Private:
+    KAS,KBS;
+Actions:
+    [p1] A -> B (Na) : A . Na;
+    [p2] B -> S (Nb) : B. senc{ A . Na . Nb  }KBS;
+    [p3] S -> A (KAB): senc{ B . NA . Nb . KAB }KAS . senc{A.KAB}KBS;
+    [p4] A -> B      : senc{ A . KAB }KBS . senc{Nb}KAB;
+
+Goals:
+    A -> B : KAB . Na . Nb;
+    B -> A : KAB . Na . Nb;
+    KAB secret between A,B,S;
+
+ChannelKeys:
+    K(A,B): KAB;
+    K(B,A): KAB;
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+S generates KAB and sends it to A inside senc{B,Na,Nb,KAB}KAS and to B inside senc{A,KAB}KBS (the latter is forwarded by A). If messages are unmodified, A decrypts her KAS-encrypted block to obtain KAB and Nb and then proves possession by sending senc{Nb}KAB to B. B decrypts the KBS-encrypted block to get the same KAB and verifies Nb by decrypting senc{Nb}KAB. Because KAS/KBS protect S→A and S→B deliveries, both honest parties obtain and confirm the identical KAB.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+Messages: p1 A->B: A, Na; p2 B->S: B, senc{A.Na.Nb}KBS; p3 S->A: senc{B.Na.Nb.KAB}KAS . senc{A.KAB}KBS; p4 A->B: senc{A.KAB}KBS . senc{Nb}KAB. The traffic (channel) key for A<->B is KAB (per ChannelKeys).
+
+Reasoning: the channel between A and B is protected by KAB and the attacker does not initially know KAB. The only place KAB appears in plaintext inside protocol messages is encrypted under long‑term keys KAS or KBS (senc{B.Na.Nb.KAB}KAS and senc{A.KAB}KBS), which the attacker also does not know. Because ideal cryptography is assumed, the attacker cannot extract KAB from those ciphertexts, nor break the channel encryption, so they cannot read the transport payloads (e.g. Nb or the encrypted A.KAB component). Thus transport secrecy holds. (If the attacker later learns KAB or the long‑term keys KAS/KBS by corruption, recorded traffic can be decrypted — that is outside the “attacker does not initially know the traffic key” assumption.)
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The session key KAB is delivered by S encrypted under long-term shared keys (p3: senc{...KAB}KAS and senc{A.KAB}KBS). An active adversary who records the run and later learns the static/pre-shared keys KAS or KBS (as allowed by the stated corruption-after-the-fact capability) can decrypt those recorded ciphertexts, recover KAB, and then recover application plaintexts (e.g. p4's senc{Nb}KAB). Hence forward secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: yes
+Reasoning: (not provided)
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the adversary learns B’s long-term key KBS, they can (1) decrypt B→S (p2) to recover Nb and (2) forge the S-ticket senc{A . KAB'}KBS for any chosen KAB'. Sending to B the pair senc{A . KAB'}KBS . senc{Nb}KAB' makes B decrypt the ticket (using KBS), obtain A and KAB', and verify Nb under KAB' — so B accepts a session with “A” using attacker-chosen KAB'. Thus compromise of KBS enables impersonation of A to B (KCI failure).
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning:
+S includes both principals' identities inside the two sealed components that carry KAB ({B . Na . Nb . KAB}KAS sent to A and {A . KAB}KBS sent to B). Those identity labels are protected under the long‑term keys KAS/KBS the adversary does not know, so an active attacker cannot make the same KAB appear bound to different peer names at the two endpoints. Thus honest parties that complete the protocol will see matching peer identities for the shared key, preventing identity mis‑binding/UKS.
+
+---7: Resistance against Replay Attack ---
+Result: yes
+Reasoning:
+A and B check the session nonces that are bound into the encrypted messages, so replayed transcripts do not pass the recipient’s freshness checks. S’s reply to A contains Na and Nb (encrypted under KAS) so A accepts it only if Na matches its current nonce; B accepts the final message only if the {Nb}KAB part yields B’s current Nb. Thus a recorded p3/p4 cannot be replayed successfully into a different session unless nonces are reused or the long‑term keys (KAS/KBS or KAB) are compromised.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The server-issued session key KAB is not bound to a unique session identifier and can be replayed to an honest initiator: an adversary can cause an honest A to complete two distinct initiator runs with the same KAB by replaying S→A (p3) for the same initiator nonce. Concretely: (1) A sends p1 = A,Na (session S1); B→S produces Nb1 and S returns p3 containing KAB1 bound only to A,Na,Nb1; A finishes and obtains KAB1. (2) Later A (honestly) starts a new logical run S2 but (e.g. by accidental reuse of Na or by the adversary replaying the old p1) uses the same Na; the adversary replays the old p3 to A; A accepts (Na matches), uses the same KAB1 and completes S2. These are two distinct initiator sessions (two separate p1/pairings at A) that end up using the identical traffic key, so Session Uniqueness is violated.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+A and B appear in the clear (p1: "A . Na"; p2: "B . senc{...}KBS"), so an eavesdropper can learn the participants from the plaintext fields. Although identities also occur inside encrypted payloads, the plaintext messages already leak the static identities, so Identity Hiding is not satisfied.

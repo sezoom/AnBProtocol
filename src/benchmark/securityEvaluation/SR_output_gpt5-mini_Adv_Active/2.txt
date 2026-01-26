@@ -1,0 +1,109 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol two:
+
+Declarations:
+    xor/2;
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number N;
+    Data M;
+    Symmetric_key Ks;
+    Function xor;
+
+Knowledge:
+    A : A, B, Ks;
+    B : A, B, Ks;
+
+
+Public:
+    A, B;
+Private:
+    ks;
+
+Actions:
+    [m1] A -> B (N) : N;
+    [m2] B -> A     : xor(N, Ks);
+    [m3] A -> B (M) : senc{xor(M, N)}Ks;
+
+Goals:
+    M secret between A,B;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+B leaks Ks in m2: an attacker sees xor(N,Ks) and N (m1), so xor(xor(N,Ks),N)=Ks. With Ks the attacker decrypts senc{xor(M,N)}Ks to get xor(M,N) and then xor with public N to recover M. Hence M is not secret despite the pre-shared key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+Messages: m1 A->B: N (public), m2 B->A: xor(N,Ks) (sent in clear), m3 A->B: senc{xor(M,N)}Ks. Traffic key = Ks. The attacker sees N and xor(N,Ks) and (under Dolev–Yao XOR algebra) computes Ks = xor(N, xor(N,Ks)). With Ks the attacker decrypts m3 to get xor(M,N) and then recovers M = xor(xor(M,N), N). Hence M is not secret.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+An adversary who records the run sees N (m1) and senc{xor(M,N)}Ks (m3). Under the Dolev–Yao model they can decrypt ciphertexts if they later learn the symmetric key Ks. The forward-secrecy assumption says the adversary learns all static/pre-shared keys after session end — therefore they obtain Ks, decrypt m3 to get xor(M,N), and combining that with the known N yields M. Hence forward secrecy fails.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Because A sends N in the clear (m1) and B sends xor(N,Ks) (m2). An active Dolev–Yao adversary observing both can compute Ks = xor(N, xor(N,Ks)). Once Ks is recovered the adversary can forge/modify m2 and m3 and impersonate either party, so the authentication conditions do not hold.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the recipient's long-term symmetric key Ks is compromised (attacker knows Ks), the attacker can impersonate A to B: send an initiation m1 (N) to B as A; B replies m2 = xor(N,Ks) which the attacker intercepts and XORs with Ks to recover N; the attacker then sends m3 = senc{xor(M',N)}Ks to B as A. B decrypts with Ks, XORs with N and accepts M' as from A. There is no cryptographic binding of A's identity beyond messages recoverable using Ks, so KCI succeeds.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+Attack surface / root cause (brief): The protocol effectively uses the long‑term symmetric key Ks as the traffic key (A recovers Ks by xor(N, xor(N,Ks))). Identities are never cryptographically bound into any exchanged data, so an active adversary can replay the same nonce under a different asserted sender identity and cause two honest principals to end up with the same key while attributing it to different peers.
+
+Concrete attack trace (I = attacker identity):
+1. A -> (network) B : N_A           (m1 from A; attacker intercepts N_A)
+2. Attacker I -> B : N_A           (m1 replayed to B but claiming sender I)
+3. B -> I : xor(N_A, Ks)           (m2; B computes response to nonce N_A)
+4. Attacker forwards to A as if from B: B -> A : xor(N_A, Ks)
+   - A computes Ks = xor(N_A, xor(N_A, Ks)) and accepts, believing the peer is B.
+5. A -> B : senc{ xor(M, N_A) }Ks  (m3; attacker intercepts and forwards it to B claiming sender I)
+6. B (expecting messages from I in its session) decrypts senc{...} with Ks and recovers M, believing the peer is I.
+
+Why this works / outcome:
+- Both A and B end up using the same traffic key Ks and successfully exchange/decrypt the message M.
+- A associates the session with identity B (it initiated toward B and received the expected response labeled from B).
+- B associates the session with identity I (it processed m1 that it believed came from I and continued that session).
+- Because identities are not bound into the cryptographic material, the adversary can replay the nonce under a different claimed sender and cause this identity mis‑binding (UKS).
+
+Therefore the protocol is not resistant to identity mis‑binding / UKS attacks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+An active attacker can record a previous run (m1: N, m3: senc{xor(M,N)}Ks). Later the attacker replays N to B (pretending to be A) and then replays the recorded ciphertext. B will accept the replayed senc{xor(M,N)}Ks, decrypt with Ks and recover M because N is the same value the attacker replayed. Messages are not bound to a session or freshness token and B has no way to detect the replay, so the protocol does not resist replay.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol uses the long‑term symmetric key Ks directly as the traffic key (m3 is encrypted under Ks) and does not derive a fresh per‑session key. Thus many honest sessions simultaneously use the same traffic key Ks. Example: A runs initiator session S1 with fresh N1 and completes the run; later A runs a distinct initiator session S2 with fresh N2 ≠ N1 — both S1 and S2 use Ks as the traffic key, so the “at most one session per traffic key” requirement is violated. Furthermore, identical handshake transcripts can occur if the nonce N is reused (or if an attacker replays m1): two runs with the same N produce identical messages m1,m2,m3 but are different runs in time (distinct local sessions), so the handshake‑transcript uniqueness property is also violated.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol leaks the long-term key: m1 reveals N and m2 reveals xor(N,Ks), so an active attacker can compute Ks = xor(N, xor(N,Ks)). With Ks recovered the attacker can forge/respond (m2,m3) in other sessions (or impersonate parties), so identical transcripts do not guarantee the same honest peers/secret keys — channel binding is violated.
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning: (not provided)

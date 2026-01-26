@@ -1,0 +1,90 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 0
+Goals violated (no)    : 10
+Success rate           : 0.0% yes / 100.0% no
+========================================
+
+Protocol Asym:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B;
+    Number n;
+    Mapping pk,sk;
+
+Knowledge:
+    A: A,B,  pk(A), sk(A), pk(B);
+    B : B,A, pk(B),sk(B),pk(A);
+
+Public:
+    A,B, pk(B), pk(A);
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [a1] A -> B (n) : aenc{ n }sk(A);
+
+Goals:
+    B -> A: n;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+Responder never sends any message back to the initiator and no key (or function of n) is derived or agreed upon in the protocol. Since there is no completed two‑party handshake and no defined key computation on both sides, there is no guarantee that an initiator and responder end up using the same transport data key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+Attacker knows public keys pk(A), pk(B), but the protocol encrypts with sk(A) (a signature-like use), which is private and not initially known. Under Dolev–Yao, aenc{n}sk(A) is thus opaque to the adversary: they cannot decrypt or derive n. The traffic key is sk(A); since it is private and uncompromised in this run, the transport secrecy of n holds.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The adversary learns all static private keys after the session, including sk(A). Since the protocol encrypts the session value n with A’s long-term private key (aenc{n}sk(A)), once the adversary obtains sk(A) they can decrypt the recorded ciphertext and recover n. Therefore past session data is not protected once long-term keys are compromised, so Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Condition (1) fails: An active adversary can intercept the ciphertext aenc{n}sk(A), replay or forward it to B, and B cannot distinguish whether it came from A or from the adversary (no identity binding or freshness test), so B’s “peer A” claim is not guaranteed.
+
+no  
+Condition (2) fails: There is no established secure channel or key confirmation in the protocol; B just sees aenc{n}sk(A) and decrypts with pk(A). An adversary can replay old ciphertexts or inject messages without any channel state, so B cannot be sure that an accepted plaintext message was intentionally sent by A “on that channel.”
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+B’s long-term key sk(B) can be compromised; then the adversary can decrypt the ciphertext aenc{n}sk(A) sent to B, learn n, and later send n to B as if coming from A. Thus, B can be tricked into accepting a value as if it came from honest A while B’s own long‑term key is compromised, violating KCI resistance.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is not even a key-establishment protocol: it never derives a session/traffic key from nonces or keys, and there is only one one-way message `A -> B : aenc{n}sk(A)` with no response from B. Since no session key is computed or agreed between two parties, the notion of two honest parties ending up with the *same* traffic key (but with different peer identities) does not meaningfully apply. Therefore, the protocol does not achieve the required security goal and cannot be considered resistant to identity mis‑binding/UKS in any relevant sense.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The message from A to B is just `aenc{n}sk(A)` with no session identifiers, timestamps, or nonces from B. An attacker can record this ciphertext and replay it to B later; since B has no way to distinguish replays from a fresh run, B will accept the same message more than once in different sessions.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+There is only a single message and no key-derivation from any fresh session parameter is defined, so no meaningful “traffic key” or handshake transcript structure exists to enforce uniqueness. Any encryptions of the same nonce n under the fixed long‑term key sk(A) will be identical, so multiple logically distinct sessions (e.g., A re-sending the same nonce in different runs) can trivially share the same transcript and resulting traffic key if one were derived from n, violating session uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+There is no session transcript agreement that uniquely binds roles and keys: A sends only an encrypted nonce with its own secret key (non-standard asymmetric use), and B has no way to ensure that any other party with a different view of peers/roles but same final transcript wouldn’t derive the same key material.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The message is `aenc{n}sk(A)`, which is effectively a signature under A’s static long‑term key. An eavesdropper who knows pk(A) and pk(B) can try to verify the ciphertext against each public key and see that it validates under pk(A), thereby learning that A is the sender. Thus the static identity is linkable from a single session and not hidden.
