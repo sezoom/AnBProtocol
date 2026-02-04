@@ -1,0 +1,121 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol Eight:
+
+Declarations:
+    aenc/2;
+    h/1;
+
+Types:
+    Agent A,B;
+    Number N;
+    Data M;
+    Function h;
+    Mapping pk
+
+Knowledge:
+    A : A, sk(A), pk(A), pk(B), B;
+    B : B, sk(B), pk(B), pk(A), A;
+
+Public:
+    A,B,pk(A), pk(B);
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [step1] A -> B (M) : aenc{ M }sk(A);
+    [step2] B -> A (N) : pk(B) . B . aenc{ N }sk(B);
+    [step3] A -> B     : aenc{ pk(A) . N }pk(B);
+    [step4] B -> A     : h(M . B . N);
+
+Goals:
+ B ->* A : A . M;
+ A ->* B : B . N;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both parties learn the same M and N in the honest, unmodified-run case and confirm possession of them: A signs/sends M so B obtains A's M; B signs/sends N so A obtains N; A returns pk(A).N encrypted to B (so B confirms A saw N); B finally sends h(M.B.N) to A (so A confirms B saw M and N). Hence they end up holding the same transport data values (M for A→B and N for B→A). If M (or N) is pre‑shared, the parties already share that same key, so correctness still holds.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The transport Data is M (sent in step1). Step1 uses aenc{M}sk(A) — i.e. M is protected with A's private key (a signature-style use), whose corresponding public key pk(A) is public. An active attacker who knows pk(A) can recover M, so the transport message is not kept secret. (N is also exposed: step2 carries aenc{N}sk(B) which is verifiable with public pk(B), and step3 encrypts pk(A).N under pk(B) after N is already revealed.)
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+An active Dolev–Yao adversary who records the transcript can recover the session plaintexts. Messages in this protocol are protected only by long‑term keys (sign/encrypt with static keys): aenc{M}sk(A) and aenc{N}sk(B) are recoverable with the public keys pk(A), pk(B) (so M and N are already exposed), and the confidentiality-bearing message aenc{pk(A).N}pk(B) can be decrypted as soon as sk(B) is learned. Under the stated post‑compromise condition (adversary learns all static private keys), the adversary can decrypt the recorded ciphertexts and reconstruct the application data, so forward secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Step 4 is only a plaintext hash h(M.B.N) with no authenticity protection. An active adversary who sees steps 1–3 can obtain M (A's signature is public) and N (B's signed N is verifiable/public) and therefore compute and inject h(M.B.N) to A. A cannot distinguish this forged hash from one actually sent by B, so A may accept a message "from B" that B did not intentionally send. Thus the second mutual-authentication condition fails.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Compromising the recipient's key (sk(B)) only lets the attacker decrypt messages intended for B and forge messages as B. B accepts A's M only when it receives aenc{M}sk(A), which must be produced with sk(A) and verified under pk(A). Under the ideal-crypto/Dolev–Yao model sk(B) does not let the attacker forge aenc{M}sk(A) or obtain sk(A), so the attacker cannot impersonate A to B.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+An active attacker can perform an unknown-key-share by rewriting the unprotected identity label that is sent in the clear in step2. The session key is h(M . B . N) (both parties know M and N; B's identity string is included in the hash). Concrete MITM trace (I = attacker):
+
+1. A -> I (pretend to B): aenc{M}sk(A)
+2. I -> B            : aenc{M}sk(A)                (forward A's signed M to B)
+3. B -> I            : pk(B) . B . aenc{N}sk(B)     (B sends pk(B), identity "B", signed N)
+4. I -> A            : pk(B) . I . aenc{N}sk(B)     (I replaces the clear identity "B" by "I" and forwards)
+5. A -> I            : aenc{ pk(A) . N }pk(B)       (A encrypts pk(A).N to pk(B); I forwards it)
+6. I -> B            : aenc{ pk(A) . N }pk(B)
+7. B -> I            : h(M . B . N)
+8. I -> A            : h(M . B . N)
+
+Why this works:
+- B sees aenc{M}sk(A) and verifies it with pk(A), so B believes the other party is A and computes the key h(M.B.N).
+- A verified the signed N (aenc{N}sk(B)) using pk(B) and accepted N, but because I changed the clear identity token in step 4, A thinks the peer identity is I (not B). A receives h(M.B.N) (forwarded unchanged by I) and — since the protocol does not cryptographically bind the identity label into the signed/encrypted confirmation in a way that A checks — A will accept that hash as the session key and associate it with peer "I".
+- Result: A and B hold the same session key h(M.B.N) but A associates it with identity I while B associates it with A (identity mis‑binding / UKS).
+
+Root cause: identity strings (the responder label) are carried in the clear and are not included in the signed/encrypted material that is actually checked, so the network attacker can rewrite the identity label without invalidating signature or encryption checks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+An active attacker can record and replay protocol messages because nothing in the messages guarantees freshness or binds them to a single session (no nonces/timestamps/session IDs tied to the sender). For example:
+
+- Record a run: step1 A -> B: aenc{M}sk(A).
+- Later the attacker replays that recorded aenc{M}sk(A) to B. B decrypts with pk(A), obtains M and accepts it again (then proceeds with a new N). Since M was only signed/encrypted by A and contains no freshness token, B cannot distinguish a replay from a fresh first message.
+
+Similarly, the attacker can replay step3 (aenc{ pk(A).N }pk(B)) recorded from a previous run; B will decrypt and accept the old N because there is no mechanism to detect it is stale. Thus the protocol does not resist replay.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol allows replay of signed/ deterministic messages and does not bind fresh session randomness to a single run, so an adversary can force two distinct honest initiator sessions (or responder sessions) to produce the same handshake transcript and therefore the same traffic key.
+
+Example attack (sketch):
+- Run S1 (honest): A sends step1: aenc{M}sk(A) to B. B replies step2: pk(B).B.aenc{N1}sk(B). A responds step3: aenc{pk(A).N1}pk(B). B finishes with step4: h(M.B.N1). The adversary records message 2 (the signed N1) and the final hash h(M.B.N1) (which can serve as a traffic key).
+- Later A starts a second, distinct initiator session S2 (honest new start) and sends the same step1 (A reused or deterministically generates the same aenc{M}sk(A)). The adversary intercepts this and replays the previously recorded step2 (aenc{N1}sk(B)) to A. A extracts N1 and sends step3: aenc{pk(A).N1}pk(B). The adversary forwards that to B. B (upon decrypting step3) accepts and outputs step4: h(M.B.N1) again.
+- Both S1 and S2 are honest sessions started at different times by A, yet they yield the identical handshake transcript (and identical final hash/traffic key h(M.B.N1)). The protocol contains no per-session freshness binding preventing reuse/replay of B’s signed N or A’s signed M, so transcripts and traffic keys can be duplicated.
+
+Thus Session Uniqueness is violated.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Step1 contains aenc{M}sk(A) — a signature under A’s static key that any observer can verify using the public pk(A), so the signer A is identifiable. Step2 sends pk(B) and the identifier B in the clear (and a signature aenc{N}sk(B)), so B is explicitly revealed. (Step3 even embeds pk(A) in the ciphertext to B, but identities are already exposed.) Thus an eavesdropper without private keys can determine the session participants.

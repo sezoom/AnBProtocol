@@ -1,0 +1,123 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol one:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number NA;
+    Data M;
+    Symmetric_key Ks;
+
+Knowledge:
+    A : A, B, Ks, M;
+    B : A, B, Ks;
+
+Public:
+    A,B;
+Private:
+    Ks, M;
+
+Actions:
+    [m1] A -> B (Na): Na;
+    [m2] B -> A     : senc{Na}Ks;
+    [m3] A -> B     : senc{M}Ks;
+
+Goals:
+    B -> A : NA;
+    M secret between A,B;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol uses the pre-shared symmetric key `Ks` as the transport data key. According to the `Knowledge` section, both the initiator (A) and the responder (B) are provisioned with the same key `Ks` before the protocol begins. The protocol does not derive or modify this key, so both parties use the same pre-shared key `Ks` to protect the data `M`.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning: (not provided)
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol uses the long-term pre-shared key Ks to encrypt the application data M. If an adversary compromises Ks after the session, they can decrypt the recorded ciphertext senc{M}Ks to recover M.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The protocol fails to provide authentication from B to A. An adversary can record message `[m3] senc{M}Ks` from a legitimate session and replay it to B in a new session. B will accept this message, believing it has established a channel with A in the new session, but A is not participating. This violates the condition that if an honest host (B) completes the handshake, the peer (A) must have participated in that specific handshake.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+<justification>The attacker compromises the recipient B's key, Ks. Since Ks is a symmetric key, the attacker can now use it to encrypt any message M' and send it to B. The protocol lacks explicit authentication; B has no way to verify the identity of the sender of the third message. B will accept senc{M'}Ks as a valid message from any claimed initiator (e.g., A), allowing the attacker to impersonate any party to the compromised recipient B.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a reflection attack leading to identity mis-binding. The responder's identity is not included in message 2. An adversary can make an initiator A complete a session with itself, while A believes it is communicating with B.
+
+**1. Session/Traffic Key Computation**
+The protocol does not derive a session-specific traffic key. It uses the long-term pre-shared symmetric key, `Ks`, as the traffic key for encrypting the message `M`. The only inputs to this "computation" are the identities of A and B, which determine which pre-shared key to use.
+
+**2. Attack Scenario**
+An adversary `I` can trick an honest party `A` into completing a session with itself, while `A` believes it has successfully established a session with `B`. This is a classic identity mis-binding attack.
+
+In this scenario, the honest party `U` is `A` in its initiator role. `A` completes a session and associates the key `Ks` with peer identity `X = B`. However, there is no second honest party `V` that completes a corresponding session. Instead, `A` is mistaken about its peer; the entity that authenticated was `A` itself (in a responder role), not `B`.
+
+**3. Concrete Message Trace**
+
+*   **Parties:** Honest `A`, Honest `B`, Adversary `I`.
+*   **Pre-knowledge:** `A` and `B` share the symmetric key `Ks`.
+*   **Goal:** `A` attempts to initiate a session with `B`.
+
+**Trace:**
+1.  `A -> I(B) : Na`
+    *   `A` initiates a session with its intended peer `B`, sending a fresh nonce `Na`. The adversary `I` intercepts this message.
+
+2.  `I(B) -> A : Na`
+    *   `I` initiates a *new* session with `A`, pretending to be `B`. `I` replays the nonce `Na` from step 1 as the challenge to `A`.
+
+3.  `A -> I(B) : senc{Na}Ks`
+    *   `A` (now acting as a responder in the second session) receives the nonce `Na` from (what it believes is) `B`. `A` correctly encrypts the nonce with the key `Ks` it shares with `B` and sends the response. `I` intercepts this message.
+
+4.  `I(B) -> A : senc{Na}Ks`
+    *   `I` now has the required response for the original session. `I` replays the message from step 3 back to `A` as the legitimate response to the message in step 1.
+
+5.  `A -> I(B) : senc{M}Ks`
+    *   `A` (in its original initiator role) receives `senc{Na}Ks`. It decrypts the message with `Ks` and verifies that the plaintext is its original nonce `Na`. Believing it has successfully authenticated `B`, `A` completes the protocol by sending the encrypted data `senc{M}Ks`.
+
+**Explanation:**
+*   **Why A accepts:** `A` accepts because it successfully completes a challenge-response. It sent `Na` and received back `senc{Na}Ks`. Since `A` believes that only it and `B` possess the key `Ks`, it incorrectly concludes that `B` must have created the response.
+*   **Identity Mis-binding:** `A` completes the session under the mistaken belief that its peer is `B`. In reality, the entity that encrypted the nonce `Na` was `A` itself in a different, concurrent session instance. The protocol fails because message 2 (`senc{Na}Ks`) does not contain the identity of the responder, allowing the adversary to reflect the challenge.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>An attacker can record message [m3], `senc{M}Ks`, from a legitimate session. The attacker can then start a new session with B by sending a nonce. After B responds with [m2], the attacker replays the recorded `senc{M}Ks`. Because message [m3] is not cryptographically linked to the nonce `Na` of the current session, B has no way to verify its freshness and will incorrectly accept the replayed message as valid for the new session.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>The protocol does not derive session-specific keys; it uses the long-term symmetric key `Ks` as the traffic key for all sessions. An honest initiator A starting two logically distinct sessions with B (e.g., to send two different messages M1 and M2) will use the same traffic key `Ks` for both. This directly violates the condition that for any given traffic key, there is at most one honest initiator session.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+<justification>The protocol lacks identity binding in its messages. An adversary can start two sessions with the responder B using the same nonce `Na`, claiming to be from initiator A in the first session and from the adversary Z in the second. Since B's response `senc{Na}Ks` does not depend on the claimed initiator's identity, the adversary can make the transcripts of both sessions at B identical. This results in B having two sessions with the same transcript but a different view of the peer's identity (A vs. Z), which violates the channel binding property.
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning: (not provided)

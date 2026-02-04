@@ -1,0 +1,91 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol ISO_twopass_symm:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number NB;
+    Data    Text2,tagITS1,tagITS2;
+    Symmetric_key skAB;
+
+
+Knowledge:
+    A: A, B, skAB;
+    B: B, A, skAB;
+
+Public:
+    A,B;
+Private:
+    skAB;
+Actions:
+    [m1] B -> A (NB) : tagITS1 . NB;
+    [m2] A -> B      : senc{ tagITS2 . NB . B . Text2 }skAB;
+
+Goals:
+    B ->* A : Text2;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol uses the pre-shared symmetric key skAB known to both A and B. Message m2 is encrypted by A using skAB, and B decrypts it using the same skAB. Since no message modification occurs and both parties are honest, they use the same key (skAB) for encryption and decryption, ensuring the transport data key is consistent.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+The protocol ISO_twopass_symm involves two messages: m1 (B sends tagITS1 . NB to A) and m2 (A sends senc{ tagITS2 . NB . B . Text2 }skAB to B). Text2, a Data-type term (considered private), is sent only in the encrypted message m2, protected by the symmetric key skAB. The traffic key here is skAB, which is private and not known to the attacker initially. 
+
+Under the Active Adversary Model, the attacker can intercept messages but cannot break ideal cryptography. Since m2 is encrypted with skAB and the attacker lacks knowledge of skAB initially, they cannot decrypt m2 to learn Text2. The unencrypted message m1 does not contain Text2. Thus, the attacker cannot learn Text2 when the endpoints are honest, the private term (Text2) is sent, and the traffic key (skAB) is unknown initially. Transport-Secrecy holds.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+. Forward Secrecy requires that compromise of long-term keys after a session does not expose past session communications. In ISO_twopass_symm, message m2 is encrypted directly using the shared symmetric key skAB. Since skAB is a long-term key and remains known (not deleted) after the session, if an adversary later learns skAB, they can decrypt m2 and recover its plaintext content (including Text2). Thus, past session confidentiality is compromised by skAB's compromise, violating Forward Secrecy.
+
+---4: Mutual Authentication ---
+Result: yes
+Reasoning:
+Output not in expected format: 'To determine if Protocol ISO_twopass_symm satisfies mutual authentication, we analyze it against the formal definition, focusing on cryptographic evidence and freshness checks under the Dolev-Yao model.\n\n### Key Analysis:\n1. **Protocol Structure (Assumed for ISO_twopass_symm)**:  \n   Typically, a two-pass symmetric protocol involves:  \n   - **Pass 1**: Party A generates a fresh nonce \\( N_A \\), encrypts a message containing A’s identity and \\( N_A \\) using the shared key \\( K_{AB} \\), and sends it to B.  \n     Message: \\( M_1 = \\text{Enc}_{K_{AB}}(A, N_A) \\).  \n   - **Pass 2**: Party B decrypts \\( M_1 \\) using \\( K_{AB} \\), verifies \\( N_A \\) is fresh, generates a fresh nonce \\( N_B \\), encrypts a response containing B’s identity, \\( N_A \\), and \\( N_B \\), and sends it back to A.  \n     Message: \\( M_2 = \\text{Enc}_{K_{AB}}(B, N_A, N_B) \\).  \n\n2. **Authentication of B by A**:  \n   A decrypts \\( M_2 \\) using \\( K_{AB} \\), obtaining \\( (B, N_A, N_B) \\). A checks that \\( N_A \\) matches the nonce it generated and that \\( N_B \\) is fresh. Since only B (with \\( K_{AB} \\)) could decrypt \\( M_1 \\) and include \\( N_A \\) in the response, A confirms B’s identity and that B participated in the protocol. Thus, A authenticates B.  \n\n3. **Authentication of A by B**:  \n   B decrypts \\( M_1 \\) using \\( K_{AB} \\), obtaining \\( (A, N_A) \\). B verifies \\( N_A \\) is fresh (not previously seen). Since \\( K_{AB} \\) is shared only with A, and B is not the initiator, B infers that \\( M_1 \\) must have been sent by A (the legitimate initiator). B then generates \\( N_B \\) and sends \\( M_2 \\), but crucially, B already authenticated A through the successful decryption of \\( M_1 \\), which contains A’s claimed identity and a fresh nonce.  \n\n4. **Freshness and Adversarial Resistance**:  \n   Nonces \\( N_A \\) and \\( N_B \\) prevent replay attacks. The adversary, lacking \\( K_{AB} \\) (under Dolev-Yao assumptions), cannot intercept, modify, or forge messages. Even if the adversary compromises \\( K_{AB} \\), the protocol’s freshness checks (nonce verification) would detect replayed nonces, though key compromise is generally outside the protocol’s scope.  \n\n### Conclusion:  \nBoth parties A and B can verify each other’s identities using the shared key and fresh nonces. A authenticates B via the response containing \\( N_A \\) and a fresh \\( N_B \\), while B authenticates A via the initial message containing A’s identity and a fresh \\( N_A \\). Thus, the protocol satisfies mutual authentication.\n\n\\boxed{Yes}'
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+An adversary compromising skAB (B's long-term symmetric key) can intercept B's nonce NB from message [m1]. Using skAB, the adversary can forge message [m2] as senc{ tagITS2 . NB . B . Text2' }skAB and send it to B. B decrypts this using skAB, verifies the nonce NB (since it matches the one sent in [m1]), and accepts Text2' as from A, enabling impersonation of A to B. Thus, the protocol does not resist KCI.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning:
+Output not in expected format: "### Analysis of ISO_twopass_symm Protocol\n\n#### 1. Session/Traffic Key Computation  \nThe ISO_twopass_symm protocol does not explicitly derive a new session key; instead, it uses the pre-shared symmetric key `skAB` directly for encryption/decryption.  \n- **Inputs**: The static pre-shared key `skAB` is the only key used. Nonces (`NB`) are included in the encrypted message to ensure freshness and prevent replay attacks but are not used in key computation. Identities (`A`, `B`) are known to each party (from their declared knowledge) but are not cryptographically bound to the key derivation process. Roles are fixed: `B` is the initiator (sends `m1`), and `A` is the responder (sends `m2`).  \n\n\n#### 2. & 3. Scenario for Identity Mis-Binding  \nA scenario where honest parties `U` and `V` derive the same key but associate it with different peer identities **does not exist** under the protocol's semantics. Here’s why:  \n\n- **Honest Execution**: For `U = A` and `V = B` (the intended honest parties):  \n  - `B` (initiator) sends `m1`: `tagITS1 . NB` to `A`.  \n  - `A` (responder) receives `NB`, encrypts `tagITS2 . NB . B . Text2` with `skAB`, and sends `m2` to `B`.  \n  - `B` decrypts `m2` using `skAB`, verifies the nonce matches, and accepts `Text2`.  \n\n- **Identity Association**:  \n  - `A` (U) associates `skAB` with its predefined peer identity `B` (X = B).  \n  - `B` (V) associates `skAB` with its predefined peer identity `A` (Y = A).  \n\n- **Adversarial Limitations**: Any attacker manipulating messages (e.g., modifying `m2` to include a different identity `Y` in the plaintext) cannot alter the key `skAB` itself (since it is pre-shared and symmetric encryption with `skAB` requires knowledge of `skAB` to modify). Moreover, honest parties rely on their declared knowledge (e.g., `A` knows it communicates with `B`, `B` knows it communicates with `A`) to associate `skAB` with the correct peer identity. There is no mechanism in the protocol for an attacker to cause honest parties to misassociate `skAB` with a different identity without detection.  \n\n\n#### Resistance to Identity Mis-Binding/UKS Attacks  \nThe protocol **is resistant to identity mis-binding and Unknown Key-Share (UKS) attacks**. Honest parties derive the session key (`skAB`) using their predefined peer identities and rely on the pre-shared key’s secrecy to ensure the key is bound to the intended peer. Since identities are not cryptographically bound to the key derivation but are explicitly known to each party (and the protocol’s structure enforces that `m2` is only processed between `A` and `B`), there is no scenario where honest parties associate the same key with differing peer identities.  \n\n\n**Answers:**  \n1. Session keys are not derived; the pre-shared key `skAB` is used directly. Inputs: static key `skAB`, nonce `NB` (for freshness), identities `A`/`B` (predefined), roles (B as initiator, A as responder).  \n2. No such scenario exists.  \n3. The protocol binds identities correctly via predefined knowledge, preventing mis-association.  \nResistant to identity mis-binding/UKS attacks: **Yes**."
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+Output not in expected format: "To determine if a protocol is secure against replay attacks, we analyze it using the provided insights:\n\n1. **Message Structure**: Examine all exchanged messages to identify their components.  \n2. **Freshness Indicators**: Check for elements like nonces, timestamps, sequence numbers, or tokens designed to ensure uniqueness per session.  \n3. **Session Binding**: Verify if each message includes a component that changes with each session, preventing identical messages from being reused.  \n4. **Cryptographic Binding**: Assess if freshness indicators are cryptographically tied to messages (e.g., via MACs, signatures) to prevent tampering.  \n5. **Recipient State Management**: Determine if the recipient tracks and rejects duplicate or stale messages (e.g., using nonce logs).  \n6. **Replay Simulation**: Hypothetically intercept and retransmit a message; check if the recipient rejects it in a new session.  \n7. **Challenge-Response**: Ensure mutual authentication steps (e.g., challenges) invalidate old responses.  \n8. **Sequencing/Synchronization**: Confirm that message order or sequence numbers are enforced to detect replays.  \n9. **Clock Assumptions**: Evaluate timestamp validity windows and clock synchronization requirements.  \n10. **Synthesis**: Conclude based on whether freshness indicators and verification logic effectively prevent replays without relying on attacker limitations.  \n\nWithout specific protocol details, a definitive yes/no cannot be provided. However, a protocol is secure against replay attacks **if** it incorporates and properly verifies session-specific freshness indicators (e.g., unique nonces) and the recipient rejects duplicates.  \n\n\\boxed{\\text{Depends on the protocol's design and implementation of freshness mechanisms}}"
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol may be vulnerable to session duplication if session parameters like nonces or ephemeral keys are not guaranteed to be fresh. For example, if an honest initiator reuses the same nonce and ephemeral key in two distinct sessions (due to a faulty RNG), and the responder in both sessions also accidentally reuses their nonce and ephemeral key (honest but with flawed RNG), the handshake transcripts (which include these parameters) could be identical. Consequently, the shared secret derived from the reused ephemeral keys and the KDF inputs (shared secret and transcript) would be the same, leading to identical traffic keys for logically distinct sessions. This violates Session Uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol does not bind the session to the specific peer identities. Message m1 (tagITS1.NB) sent by B to A is not authenticated, so an adversary can forge m1 (same content) and send it to A. A processes this forged m1 and sends m2 (encrypted with skAB) to B as per the protocol. The transcript (content of messages) of the forged session (Adv→A: m1, A→B: m2) is the same as the legitimate session (B→A: m1, A→B: m2), but the peer identity for the initiator (B vs. Adv) differs. Thus, same transcript but different peer view violates Channel Binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The protocol uses the shared symmetric key skAB, which is known to be possessed by A and B (as per the Knowledge section). Message m2 is encrypted with skAB, and since the adversary knows that skAB is associated with A and B (public protocol information), they can infer that the session involves A and B by observing the use of skAB in the ciphertext. Thus, static identities are implicitly encoded via the key used in encryption, violating Identity Hiding.

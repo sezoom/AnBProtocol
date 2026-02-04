@@ -1,0 +1,123 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol DenningSacco:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent 	      A, B, S;
+    Number 		  t;
+    Data payload;
+    Symmetric_key skAS, skBS,kAB;
+
+
+Knowledge:
+    A: A,B, S, skAS;
+    B: A, B,S, skBS;
+    S: S, A, B, skAS, skBS;
+
+Actions:
+    [m1] A -> S             : A.B;
+    [m2] S -> A (kAB, t)    : senc{B.kAB.t.senc{A.kAB.t}skBS}skAS;
+    [m3] A -> B             : senc{A.kAB.t}skBS;
+    [m4] B -> A (payload)	: senc{payload}kAB;
+
+Goals:
+    kAB secret between A,B;
+    B ->* A : payload
+
+ChannelKeys:
+    K(A,B): kAB;
+    K(B,A): kAB;
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The trusted server S generates a single session key `kAB`. It sends this key to A encrypted with `skAS` and includes the same key in a ticket for B, encrypted with `skBS`. Since both honest parties can decrypt their respective messages from the trusted server, they are guaranteed to extract the identical key `kAB`.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a replay attack. An attacker can intercept message `m3`, `senc{A.kAB.t}skBS`, from a past session. If the attacker later compromises the old session key `kAB` (fitting the "corrupt keys after the fact" model), they can replay the intercepted message `m3` to B. B will decrypt the message, accept the old, compromised key `kAB` as a fresh key for a new session (as there is no freshness check like a nonce), and use it to encrypt a new payload in message `m4`. The attacker, already knowing `kAB`, can then intercept and decrypt this new message, violating the secrecy of the payload.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+<justification>The adversary intercepts message m2, `senc{B.kAB.t.senc{A.kAB.t}skBS}skAS`. After the session, the adversary learns the static pre-shared key `skAS`. The adversary can then decrypt the outer layer of m2 using `skAS` to reveal the session key `kAB`. With `kAB`, the adversary can decrypt the intercepted application data message m4, `senc{payload}kAB`, to recover the payload.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The protocol does not provide mutual authentication because B never authenticates A's liveness. An adversary can record message 3, `senc{A.kAB.t}skBS`, from a past session and replay it to B later. B will decrypt the message and accept the old key `kAB` as if it were for a new session, believing it is communicating with A, even though A is not involved in the current run. This violates the condition that if B accepts a session, A must have participated in establishing it.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+<justification>The attacker compromises B's long-term key, `skBS`. The attacker can then intercept an old message `m3` (`senc{A.kAB.t}skBS`) from a past session. Using the compromised `skBS`, the attacker decrypts this message to learn the old session key `kAB`. The attacker then replays the intercepted message `m3` to B. B decrypts it and accepts `kAB` as a valid session key with A. The attacker, knowing `kAB`, can now send messages to B, successfully impersonating A.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification>
+The protocol is vulnerable to an identity mis-binding attack based on the replay of old messages. An adversary who compromises a past session key can replay the corresponding ticket to one of the parties, causing that party to believe they are starting a new session with their original peer, when they are actually talking to the adversary.
+
+1.  **Session Key Computation:**
+    The session key `kAB` is generated solely by the trusted server `S` upon receiving a request from an initiator `A` for a session with a responder `B`. The key is fresh for each request and is not derived from any other inputs from A or B. The identities A and B are used by S to retrieve the long-term keys `skAS` and `skBS` for encrypting the response.
+
+2.  **Attack Scenario:**
+    Let U be the honest party B, and let the adversary be M. The scenario requires a preliminary step where M obtains an old session key.
+
+    *   **Setup:**
+        1.  A and B execute an honest run of the protocol. The server S generates a session key `kAB` and a timestamp `t`.
+        2.  M eavesdrops on the session and records the ticket sent from A to B: `T = senc{A.kAB.t}skBS`.
+        3.  Later, the session key `kAB` is compromised and becomes known to M.
+
+    *   **Attack Execution:**
+        1.  M initiates a connection with B.
+        2.  M replays the old ticket `T` to B.
+        3.  B receives `senc{A.kAB.t}skBS`, decrypts it with its long-term key `skBS`, and retrieves `A`, `kAB`, and `t`.
+        4.  Assuming the timestamp `t` is still considered valid by B (a common weakness in such protocols), B accepts `kAB` as a fresh key for a new session.
+        5.  Honest party B now believes it shares the key `kAB` with peer `A`. However, A is not involved in this new session at all. The actual peer is the adversary M, who also knows `kAB`.
+
+3.  **Message Trace and Explanation:**
+
+| Step | Sender -> Receiver | Message | Explanation |
+| :--- | :--- | :--- | :--- |
+| 1 | M -> B | `senc{A.kAB.t}skBS` | M replays the ticket from a previous, compromised session between A and B. |
+| 2 | B | (accepts) | B decrypts the ticket with `skBS`, sees `{A, kAB, t}`. If `t` is valid, B accepts `kAB` as the key for a new session. **B's View:** Peer is A, Key is `kAB`. |
+| 3 | M -> B | `senc{payload_M}kAB` | M can now send messages to B using the compromised key `kAB`. |
+| 4 | B | (accepts payload) | B decrypts the message and, believing the key `kAB` is shared only with A, incorrectly attributes the `payload_M` to A. |
+
+*   **Why B accepts:** B accepts the session because the replayed ticket is a cryptographically valid message created by the trusted server S and encrypted with B's own long-term key. The only defense is the timestamp, which is often insufficient.
+*   **Why the identity view differs:** B's view of the peer is `A`, because `A`'s identity is inside the valid ticket. However, A is not participating in this session. The party B is actually communicating with is M, who is using the compromised key. This constitutes a critical identity mis-binding.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>An attacker can record message [m3], `senc{A.kAB.t}skBS`, and replay it to B at a later time. B has no mechanism, such as a nonce challenge, to verify the freshness of this specific message. If the replayed message's timestamp `t` is still within the acceptable time window, B will accept the old ticket as a new, valid session initiation from A, thus violating the replay resistance property.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a replay attack. An adversary can capture message m3, `senc{A.kAB.t}skBS`, and replay it to B. If the timestamp `t` is still considered valid, B will accept the replayed message as a new, distinct session initiation from A. This results in two distinct responder sessions at B that share the exact same handshake transcript and the same traffic key `kAB`, violating session uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a replay attack. An adversary can capture message `m3` (`senc{A.kAB.t}skBS`) from a past session and later compromise the corresponding session key `kAB`. The adversary can then replay `m3` to B. B will accept this message, extract the key `kAB`, and believe it is in a fresh session with A. However, A is not participating. This violates channel binding because B has a view of the session (peer is A, key is `kAB`) that is not shared by A, leading to a misbinding between the session key and the actual participants.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+In message `[m1] A -> S : A.B`, the identities of both the initiator `A` and the responder `B` are sent in the clear. An adversary can intercept this message and immediately learn which identities are participating in the session.

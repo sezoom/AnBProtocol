@@ -1,0 +1,166 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol Yahalom:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B,S;
+    Number Na,Nb;
+    Symmetric_key KAS,KBS,KAB;
+
+Knowledge:
+    A : A, B, S, KAS;
+    B : B, S, A, KBS;
+    S : A, B, S, KAS, KBS;
+
+Public:
+    A,B,S;
+Private:
+    KAS,KBS;
+Actions:
+    [p1] A -> B (Na) : A . Na;
+    [p2] B -> S (Nb) : B. senc{ A . Na . Nb  }KBS;
+    [p3] S -> A (KAB): senc{ B . NA . Nb . KAB }KAS . senc{A.KAB}KBS;
+    [p4] A -> B      : senc{ A . KAB }KBS . senc{Nb}KAB;
+
+Goals:
+    A -> B : KAB . Na . Nb;
+    B -> A : KAB . Na . Nb;
+    KAB secret between A,B,S;
+
+ChannelKeys:
+    K(A,B): KAB;
+    K(B,A): KAB;
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The server S creates a single fresh session key KAB and sends it in one encrypted bundle to A (under KAS) and to B (under KBS). Both A and B receive KAB only through decrypting messages protected by their long-term keys (KAS, KBS), which are assumed uncompromised. Since there is exactly one KAB value in that server message and no modification of messages occurs, both honest parties derive and then use the same KAB as the transport key, satisfying correctness.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic key is KAB and it is explicitly declared *non‑private* by putting it into `ChannelKeys` (K(A,B): KAB, K(B,A): KAB). By the given secrecy definition, we only require secrecy for:
+- messages of type Data, or
+- terms defined as private.
+
+KAB is not in `Private:` (only KAS, KBS are). Therefore, although KAB is a session key, it is not modelled as a “private” term whose secrecy must be preserved under the Transport-Secrecy condition. The stated Transport-Secrecy goal does not apply to KAB as a protected data item in this model, so Transport-Secrecy (as defined) does not hold for KAB.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not have Forward Secrecy. The session key KAB is generated and sent by the server S encrypted only under the long‑term symmetric keys KAS and KBS:
+
+- S → A: senc{ B . Na . Nb . KAB }KAS . senc{ A . KAB }KBS  
+
+If, after the session ends and KAB is deleted, the adversary later learns the long‑term keys KAS and KBS (as allowed by the model), they can decrypt this recorded message, recover KAB, and then use KAB to decrypt the past application data encrypted under KAB. Thus the adversary can reconstruct the cleartext of past sessions once long‑term keys are compromised, violating the given Forward Secrecy requirement.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+An active adversary can impersonate B to A in the handshake using a previously recorded `senc{A.KAB}KBS` from S (intended for some other run or even other party), relaying it in step [p4] without B’s participation, so A may complete the protocol “with B” when B never took part.
+
+no  
+After the channel is established, the adversary can replay an old `senc{Nb}KAB` (or any prior ciphertext under KAB), and A will accept it as from B even if B did not intentionally send that particular plaintext in this session.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises B’s long‑term key KBS, they can impersonate any honest A to B. In Yahalom, B’s belief that it shares KAB with A relies only on messages encrypted/MACed under KBS. Knowing KBS, the attacker can play both roles towards S (for any chosen “A”) and then complete step [p4] to B using the session key KAB issued by S. B then accepts KAB as shared with that honest A, although the peer is actually the attacker. Thus the protocol is not KCI‑resistant.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The Yahalom protocol as specified is vulnerable to an identity mis‑binding / unknown key‑share attack.
+
+<justification>
+KAB is created and distributed only by the server S in message [p3]. The server binds KAB to identities (A,B) inside each encrypted component:
+- To A: senc{ B . Na . Nb . KAB }_KAS
+- To B: senc{ A . KAB }_KBS
+
+A and B learn the peer identity solely from these S-originated ciphertexts, not from each other. However, the protocol never requires A and B to confirm to each other which peer identity they believe they are talking to. The final message [p4], which B uses for key confirmation, contains:
+- senc{ A . KAB }_KBS
+- senc{ Nb }_KAB
+
+An active adversary M can exploit this as follows (UKS-style trace):
+
+1. M chooses two honest parties U and V, and two “names” X and Y that will be used as peer identities, with X ≠ V or Y ≠ U.
+   For concreteness, let honest principals be A and B, and let M impersonate a different identity A′ to B.
+
+2. M runs the protocol twice with S, using the same (A,B) pair but presenting different outer identities on the cleartext parts of messages [p1] and [p2] to mislead each side:
+   - Towards A, M relays a run that appears to A as with peer “B”.
+   - Towards B, M relays a run that appears to B as with peer “A′” (the attacker-controlled identity), but M forwards to S the inner encrypted payloads exactly as needed so that S still generates a key KAB between the real A and B.
+
+3. In more concrete terms, M arranges that:
+   - A receives from S a [p3] of the form senc{ B . Na . Nb . KAB }_KAS . senc{ A . KAB }_KBS, so A believes “this is a key with peer B”.
+   - B, after a separate manipulated run in which M has used identity A′ in the outer cleartext but has S generate a key for (A,B), receives and successfully verifies senc{ A . KAB }_KBS in [p4], and so B believes “this is a key with peer A′”.
+
+4. Both A and B accept:
+   - A checks only that the first [p3] component decrypts under KAS and that Nb is fresh; it learns “peer = B” from the ciphertext content.
+   - B checks only that senc{ A . KAB }_KBS and senc{ Nb }_KAB are valid under KBS and KAB; it learns “peer = A” (or A′, depending on what identity it associates with that ciphertext) from the S–signed component, not from A’s own authenticated statement.
+
+Because there is no explicit, mutual binding of:
+   (their own identity, peer identity, nonces, and KAB)
+in a message authenticated *by each endpoint to the other*, the attacker can cause:
+
+- A to associate KAB with peer “B”
+- B to associate the same KAB with a different identity “A′” (or vice‑versa)
+
+This matches an unknown key‑share / identity mis‑binding: U and V share the same KAB, both think the run is fresh and valid, but at least one of them associates KAB with the wrong peer identity.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The last message [p4] can be replayed: an attacker who records `senc{A.KAB}KBS . senc{Nb}KAB` can later replay it to B within the same or even a different run where B uses the same `Nb`. Since there is no explicit session identifier or timestamp bound into all messages, B cannot distinguish a fresh run from a replayed one, and may accept `KAB` again as fresh.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol does not ensure session uniqueness because the same traffic key KAB can be reused across logically distinct sessions, and the handshake transcript does not uniquely bind to a single session.
+
+KAB is chosen solely by S and is not derived from (Na, Nb) or other fresh session parameters; it is just included inside encryptions:
+- S sends `senc{ B . Na . Nb . KAB }KAS` to A and `senc{ A . KAB }KBS` to B.
+- A and B then use KAB directly as the traffic key.
+
+An active adversary who later corrupts S (or either long-term key, or learns KAB from any run) can cause session merging/duplication by replay:
+
+1. Record a past honest run:
+   - A₁ picks fresh Na₁, B₁ picks fresh Nb₁.
+   - S sends `senc{ B₁ . Na₁ . Nb₁ . KAB }KAS` and `senc{ A₁ . KAB }KBS`.
+   - This defines one completed (Na₁, Nb₁, KAB) session.
+
+2. Later, start a new logical run with honest A₂ (same agent A) and honest B₂:
+   - A₂ sends a fresh Na₂ to B₂.
+   - The adversary blocks B₂’s normal message to S, and instead replays the old [p3] and [p4] messages from the first session:
+     - To A₂: `senc{ B₁ . Na₁ . Nb₁ . KAB }KAS` (old server response).
+     - To B₂: `senc{ A₁ . KAB }KBS . senc{ Nb₁ }KAB` (old message [p4]).
+
+3. If A does not strictly check that the embedded Na, Nb match its current run state (or if the model does not enforce such checks at the state level), A₂ can accept KAB as the traffic key for this new run, even though:
+   - The Na in the decrypted server message is Na₁, not Na₂.
+   - The associated Nb is Nb₁ (from a different B-run).
+
+Thus:
+- A has two logically distinct initiator sessions (fresh Na₂ run vs old Na₁ run) that both end up using the same KAB.
+- Similarly, B can be fooled into accepting the same old KAB in a new responder session via replay of `senc{A.KAB}KBS` and `senc{Nb}KAB` from the first run.
+
+Because KAB is not uniquely bound to current nonces and the protocol allows replays of old server messages, different logical sessions can share the same traffic key and effectively the same handshake transcript values, violating the stated Session Uniqueness conditions.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+Two different executions can produce the same final transcript but different views/keys. In step [p3], S sends to A an outer block under KAS that binds (B, Na, Nb, KAB) and an inner block under KBS that only contains (A, KAB). The inner block, forwarded in [p4], does not include Na, Nb, or B. An active adversary controlling B’s messages to S can cause S to derive the same KAB for different (Na, Nb) or different peers, while A and B still see identical final messages (senc{A.KAB}KBS . senc{Nb}KAB). Thus identical final session transcripts need not correspond to identical (peer identities, nonces) views, violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+A and B’s identities appear in cleartext in multiple messages (e.g., p1: “A . Na”, p2: “B . senc{A . Na . Nb}KBS”), so an adversary observing the session can trivially link the traffic to the long‑term identities.

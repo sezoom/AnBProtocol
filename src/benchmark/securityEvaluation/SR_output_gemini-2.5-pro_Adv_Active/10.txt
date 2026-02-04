@@ -1,0 +1,147 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol ten:
+
+Declarations:
+    aenc/2;
+    senc/2;
+    h/1;
+
+Types:
+    Agent A,B;
+    Symmetric_key Kf;
+    Data M;
+    Function h;
+    Mapping pk,sk;
+
+Knowledge:
+    A : A,B, sk(A), pk(A),pk(B), M;
+    B : B,A, sk(B), pk(B), pk(A);
+
+Public:
+    A,B,pk(A), pk(B);
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [msg1] A -> B (Kf) : A . pk(A) . Kf . aenc{ Kf }sk(A);
+    [msg2] B -> A      : B . pk(B) . h(Kf);
+    [msg3] A -> B      : aenc{ senc{ M }Kf . A . B }pk(B);
+
+Goals:
+    B ->* A : Kf;
+
+ChannelKeys:
+    K(A,B): Kf;
+    K(B,A): Kf;
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The initiator A generates the key `Kf` and transmits it in plaintext to the responder B in the first message. In an unmodified run, B receives the exact key sent by A, ensuring both parties share the same key. The second message confirms to A that B has received the correct key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic key `Kf` is sent in plaintext in message 1. An attacker can intercept this message and learn the key.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+<justification>The session key `Kf` is transmitted in plaintext in the first message (`msg1`). An adversary can record this message and learn `Kf`. After the session, the adversary is given the long-term private key `sk(B)`. Using the compromised `sk(B)`, the adversary can decrypt the recorded third message (`msg3`) to obtain `senc{ M }Kf`. With the session key `Kf` learned from the first message, the adversary can then decrypt this to recover the application data `M`. Therefore, the compromise of a long-term key after the session allows for the decryption of past session data.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>An adversary can intercept message 1 and learn the session key `Kf` because it is sent in the clear. The adversary can then use this key to compute `h(Kf)` and send message 2 to A, impersonating B. A will complete the handshake, believing it has authenticated B, even though the real B never participated in the protocol. This violates the first condition of mutual authentication.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: yes
+Reasoning:
+The first message, containing the signed session key, does not include the identity of the intended recipient. An attacker can intercept a session initiation from an honest party C (e.g., in a C -> Attacker session), learn the session key `Kf`, and then replay the first message to the compromised recipient B. Since the attacker knows `Kf`, it can then forge the third message and send it to B, successfully impersonating C to B.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable because the responder's message (msg2) does not cryptographically bind the responder's identity to the identity of the initiator they believe they are talking to. An adversary can intercept an initiation from A to I, replay it to B, and then use B's response to complete the original session with A. This results in A thinking she shares a key with I, while B thinks he shares the same key with A.
+
+**1. How Session Keys are Computed**
+
+The session key `Kf` is not computed from shared secrets. It is generated unilaterally by the initiator (A) at the beginning of the protocol run and then distributed. The key generation does not depend on any inputs from the responder, nonces, or identities.
+
+**2. Attack Scenario**
+
+An adversary `I` can mount an identity mis-binding (Unknown Key-Share) attack by acting as a "man-in-the-middle" between two honest parties, Alice (A) and Bob (B).
+
+The scenario proceeds as follows:
+1.  Alice decides to initiate a session with the adversary `I`. She sends the first message.
+2.  The adversary `I` intercepts this message, learns the key `Kf`, and does not reply to Alice yet.
+3.  Instead, `I` impersonates Alice and replays her initial message to an unsuspecting Bob.
+4.  Bob, believing the message is from Alice, validates the signature and sends his key confirmation (message 2) back to the party he thinks is Alice (but is actually `I`).
+5.  The adversary intercepts Bob's response. It then uses the key confirmation part (`h(Kf)`) from Bob's message to construct its own response to Alice, completing Alice's original session.
+
+At the end of this exchange:
+*   Alice (U) believes she has successfully established a session key `Kf` with the adversary `I` (X = I).
+*   Bob (V) believes he has successfully established the *same* session key `Kf` with Alice (Y = A).
+
+This matches the condition for a UKS attack, as `X ≠ V` (since `I ≠ B`).
+
+**3. Concrete Message Trace**
+
+*   **Parties:** A (Alice, honest), B (Bob, honest), I (Intruder, adversary).
+*   **Assumed Knowledge:** A knows `pk(I)`, B knows `pk(A)`.
+
+**Trace:**
+
+1.  `A -> I: A . pk(A) . Kf . aenc{ Kf }sk(A)`
+    *   Alice initiates a session with `I`, sending a freshly generated key `Kf`.
+    *   `I` intercepts the message and learns `Kf`.
+
+2.  `I(A) -> B: A . pk(A) . Kf . aenc{ Kf }sk(A)`
+    *   `I` replays Alice's message from step 1 to Bob.
+    *   Bob receives the message. He verifies the signature `aenc{ Kf }sk(A)` using the public key `pk(A)`. The signature is valid.
+    *   Bob accepts `Kf` and believes he is in a session with Alice.
+
+3.  `B -> I(A): B . pk(B) . h(Kf)`
+    *   Bob sends his key confirmation message, addressed to Alice.
+    *   `I` intercepts this message.
+
+4.  `I -> A: I . pk(I) . h(Kf)`
+    *   `I` now responds to Alice's original message from step 1. It uses the hash `h(Kf)` it learned from Bob's message in step 3 and sends it to Alice under its own identity `I`.
+    *   Alice receives the message. She verifies that the hash matches the key `Kf` she sent. It does.
+    *   Alice accepts and believes she has established a shared key `Kf` with `I`.
+
+**Conclusion:**
+
+*   **Alice's View:** Completed a key exchange with peer `I`. The session key is `Kf`.
+*   **Bob's View:** Completed his part of a key exchange with peer `A`. The session key is `Kf`.
+
+Both parties have the same key `Kf`, but Alice is mistaken about who the other honest participant in the system is (she thinks it's just `I`, but Bob is also involved), and Bob is mistaken about who he is talking to (he thinks it's Alice, but Alice thinks she's talking to `I`).
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>The protocol lacks freshness mechanisms. An attacker can record `msg1` (`A . pk(A) . Kf . aenc{ Kf }sk(A)`) and `msg3` (`aenc{ senc{ M }Kf . A . B }pk(B)`) from a valid session. Later, the attacker can replay `msg1` to `B`. Since `msg1` contains no nonce or timestamp, `B` will accept the old key `Kf` as if it were for a new session. The attacker can then replay the corresponding `msg3`, and `B` will decrypt and accept the message `M` a second time.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>The protocol lacks freshness from the responder. An adversary can record the first message, `A . pk(A) . Kf . aenc{ Kf }sk(A)`, from an honest session between A and B. The adversary can then replay this message to B at any later time. Since the message contains no nonces or timestamps, B will accept it as the start of a new, valid session with A. B will derive the same traffic key `Kf` and respond with `B . pk(B) . h(Kf)`. This results in two distinct responder sessions (the original one and the replayed one) sharing the exact same traffic key and handshake transcript, which is a direct violation of the Session Uniqueness property.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+<justification>In an honest run of the protocol between A and B, both A's session and B's session share the same final transcript. However, their views of the session are different: A's view includes its role as initiator and its peer as B, while B's view includes its role as responder and its peer as A. Since two sessions can have the same transcript but do not share the exact same view, the property is violated.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+<justification>The protocol is not secure because the identities of the participants (A and B) and their static public keys (pk(A) and pk(B)) are sent in the clear in the first and second messages. An adversary can observe these messages and directly infer which identities are participating in the session.

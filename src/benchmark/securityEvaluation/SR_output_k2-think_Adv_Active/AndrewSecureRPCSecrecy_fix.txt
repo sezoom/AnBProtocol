@@ -1,0 +1,97 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol Andrew_Secure_RPC_Secrecy:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent 	A, B;
+    Number 	nA, nB, nB2;
+    Symmetric_key kAB;
+    Function succ;
+
+Knowledge:
+    A: B, kAB;
+    B: A, kAB;
+
+Public:
+
+Private:
+    kAB;
+Actions:
+    [m1] A -> B (nA)   : A . senc{ nA }kAB;
+    [m2] B -> A (nB)   : senc{ succ(nA) . nB }kAB;
+    [m3] A -> B        : senc{ succ(nB) }kAB;
+    [m4] B -> A (nB2)  : senc{ nB2 }kAB;
+
+Goals:
+    B ->  A : (A, B, nA, nB);
+    A ->  B : (A, B, nA, nB);
+    B ->* A : nB2;
+
+    nA  secret between A,B;
+    nB  secret between A,B;
+    nB2 secret between A,B;
+
+ChannelKeys:
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+All messages are encrypted and decrypted using the pre-shared symmetric key kAB known to both A and B. In honest execution without message modification, A and B correctly decrypt each other's messages and retain kAB as the shared key. Thus, they use the same transport data key (kAB) on both sides.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+All private terms (nA, nB, nB2) are encrypted with the traffic key kAB using the symmetric encryption operator senc. The attacker does not initially know kAB and cannot break ideal cryptography, so they cannot decrypt any messages. Thus, the private data remains secret.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol uses the static pre-shared symmetric key kAB to encrypt all session messages (m1, m2, m3, m4). After the session ends, if the adversary learns kAB (as allowed by the model), they can decrypt all intercepted messages and recover the application data nA, nB, and nB2. Thus, forward secrecy does not hold because compromised static keys enable reconstruction of past session cleartext.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Output not in expected format: '{"type": "object"}'
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Output not in expected format: "To determine if a protocol is secure against Key Compromise Impersonation (KCI) attacks, where an attacker with the recipient’s compromised private key aims to impersonate another honest peer, follow these key steps and criteria:\n\n1. **Protocol Components Analysis**: Identify involved parties, message flows, and cryptographic mechanisms (e.g., signatures, MACs, key exchange).  \n2. **Threat Model Focus**: Assume the recipient’s long-term private key (SKₙ) is compromised. Evaluate if this enables the attacker to forge messages from other peers (e.g., peer A).  \n3. **Authentication Mechanism Review**: Check if sender authentication is mutual and relies on the sender’s (not the recipient’s) cryptographic material.  \n   - **Asymmetric Signatures**: If sender (A) authenticates via signing messages with their private key (SKₐ), verified using A’s public key (PKₐ), compromise of SKₙ does not expose SKₐ. Forgery of A’s signatures is impossible without SKₐ, resisting KCI.  \n   - **Symmetric MACs**: If authentication uses a shared symmetric key (K), ensure K is not derived solely from SKₙ. If K depends on SKₙ and public information (e.g., K = f(SKₙ, public)), the attacker can compute K and forge MACs, enabling KCI.  \n4. **Verification Process Scrutiny**: Confirm the recipient validates messages using evidence tied to the sender’s identity (e.g., PKₐ for signatures). If verification uses only SKₙ (e.g., decrypting without linking to the sender), impersonation is possible.  \n5. **Formal Security and Ephemeral Keys**: Check if the protocol claims resistance to KCI or uses ephemeral keys/nonces to bind sessions to sender identities. Ephemeral keys (e.g., ECDHE) derived from both sender and recipient material limit forgery even with SKₙ compromise.  \n\n**Conclusion**: The protocol is secure against KCI if sender authentication is based on the sender’s private key (SKₐ) and verified using their public key (PKₐ), ensuring SKₙ compromise cannot forge valid authenticators for other peers. Otherwise, it is vulnerable.  \n\n\\boxed{The protocol is secure against KCI if sender authentication relies on the sender's private key and is verified using their public key; otherwise, it is insecure.}"
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning:
+Output not in expected format: '### 1. Session/Traffic Key Computation\n\nThe protocol **Andrew_Secure_RPC_Secrecy** does not explicitly derive new session or traffic keys during execution. Instead, it relies entirely on a pre-shared symmetric key `kAB` for all cryptographic operations. \n\n- **Key Usage**: All messages (m1, m2, m3, m4) are encrypted using the symmetric key `kAB` directly. There is no mention of key derivation functions, ephemeral keys, or dynamic computation of session keys from nonces or other inputs. \n- **Inputs**: The plaintexts encrypted with `kAB` include nonces (`nA`, `nB`, `nB2`) and their successors (`succ(nA)`, `succ(nB)`). No identities (e.g., `A`, `B`) or role information are explicitly included in the encrypted content. \n- **Knowledge**: The key `kAB` is declared as private, known only to agents `A` and `B` initially. There is no indication that other agents or the adversary gain knowledge of `kAB` unless through corruption (as per capability 4), but this does not affect the protocol’s key usage during honest sessions.\n\nThus, the traffic key for all session messages is the static pre-shared key `kAB`, with no new session keys generated. The protocol does not bind the key to specific session parameters (e.g., nonces) or explicitly use identities in key computation.\n\n\n### 2. Identity Mis-Binding Scenario Analysis\n\nTo construct an identity mis-binding scenario, we need two honest parties `U` and `V` that complete sessions, associate the same traffic key with their respective peers, but where at least one peer identity (`X` or `Y`) is incorrect. However, under the given protocol and Dolev-Yao model constraints, **no feasible scenario exists**. Here’s why:\n\n#### Protocol Limitations Preventing Mis-Binding:\n- **Key Exclusivity**: The private key `kAB` is initially known only to `A` and `B`. No other honest agents (e.g., `C`, `D`) are declared to know `kAB` in the protocol’s knowledge section. Without knowledge of `kAB`, honest parties cannot decrypt or encrypt messages using this key, making it impossible for them to participate in a valid session.\n- **Implicit Peer Association**: Both `A` and `B` use `kAB` exclusively for communication with each other. When `A` sends a message encrypted with `kAB`, it assumes the recipient is `B` (its declared peer). Similarly, `B` assumes messages encrypted with `kAB` come from `A`. This implicit association is enforced by the protocol’s structure and the initial knowledge of each agent.\n- **Adversary Constraints**: The adversary (Ad) cannot break ideal cryptography (limitation 1) and thus cannot decrypt `kAB`-encrypted messages without prior corruption of `kAB` (capability 4). Even if Ad later learns `kAB`, it cannot forge valid messages for honest parties without controlling nonces (e.g., `nA`, `nB`), which are encrypted and thus unknown to Ad during an active session. \n\n#### Attempted Scenario (and Why It Fails):\nSuppose Ad aims to trick `A` into associating `kAB` with a fake peer `X` (e.g., Ad itself) while `B` associates `kAB` with `Y=A`. \n\n- **Step 1**: Ad intercepts `A`’s m1 message (`senc{nA}kAB`). Without `kAB`, Ad cannot decrypt `nA` (limitation 1), so it cannot compute `succ(nA)` to forge a valid m2 response. \n- **Step 2**: If Ad later corrupts `kAB` (capability 4), it could decrypt recorded m1 messages. However, to forge m2, Ad would need to know the original `nA` (from a past session) and generate a new nonce `nB`. But `A` expects `succ(nA)` (derived from its newly generated `nA`), not a reused `succ(nA)` from a prior session. This would be detected as invalid, causing `A` to abort the session. \n- **Honest Party Requirement**: For mis-binding, `U` and `V` must be honest. Ad cannot act as an honest party (it is adversarial), and no other honest agents (e.g., `C`) know `kAB` to participate. Thus, `U` and `V` can only be `A` and `B`, who correctly associate `kAB` with each other (`X=B`, `Y=A`), with no mis-binding.\n\n#### Conclusion:\nThe protocol does not enable identity mis-binding. The pre-shared key `kAB` is exclusively known to `A` and `B`, and their implicit association of `kAB` with each other’s identities (based on initial knowledge) prevents honest parties from mis-binding the key to incorrect peers.\n\n\n**Answers:**  \n1. The traffic key used is the pre-shared symmetric key `kAB`, with no derivation from session-specific inputs. All messages are encrypted directly using `kAB`, relying on nonces (`nA`, `nB`, `nB2`) and their successors (`succ(nA)`, `succ(nB)`) as plaintext content. Identities (`A`, `B`) are part of initial knowledge but not used in key computation.  \n2. No feasible scenario exists. The protocol’s use of a pre-shared key known only to `A` and `B`, combined with their implicit association of `kAB` with each other’s identities, prevents honest parties from mis-binding the key to different peer identities.'
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol lacks anti-replay mechanisms such as session identifiers or tracked nonces. Messages like m1 (senc{nA}kAB) rely on nA, which is not enforced to be fresh per session. If A reuses nA, the same m1 ciphertext can be replayed, and B, in a new session (with state reset), will decrypt and accept it again. Similarly, other messages (m2, m3, m4) depend on nonces (nB, succ(nB), nB2) that are not tied to session state, allowing their ciphertexts to be replayed if corresponding nonces are reused. Without tracking of received nonces or session-specific data, recipients cannot distinguish between original and replayed messages, violating resistance against replay.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+Justification: If the protocol relies on session parameters (nonces, ephemeral keys) generated with fresh randomness but does not enforce uniqueness (e.g., via checks or using a unique session ID in key derivation), honest parties could accidentally reuse these parameters (e.g., due to flawed RNG). Reused parameters would result in identical shared secrets and handshake transcripts, leading to the same traffic keys for distinct sessions, violating session uniqueness.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning:
+Output not in expected format: 'To determine if the Andrew_Secure_RPC_Secrecy protocol satisfies Channel Binding, we analyze the criteria: identical session transcripts must imply identical peer identities, roles, relevant state, and derived session keys.\n\n### Key Observations:\n1. **Shared Symmetric Key (kAB):** The protocol uses a shared key \\( k_{AB} \\), unique to parties A and B. Encryption with \\( k_{AB} \\) ensures that ciphertexts are specific to this key pair. Since \\( k_{AB} \\) is not shared with other parties (e.g., C), any transcript encrypted with \\( k_{AB} \\) can only be generated by a session involving A and B. Thus, identical transcripts imply the same peer identities (A and B).\n\n2. **Message Flow and Roles:** Session transcripts include the sequence of messages with direction (e.g., A→B, B→A). Roles (initiator/responder) are determined by message order. For two sessions to have identical transcripts, their message sequences (including direction) must match, ensuring roles are consistent.\n\n3. **Mutual Authentication and Nonce Secrecy:** The protocol’s goals include mutual authentication, meaning parties verify each other’s identities. Nonces (\\( n_A, n_B, n_B2 \\)) are secret, preventing attackers from forging valid messages without knowledge of \\( k_{AB} \\). Even if an attacker replays a transcript, they cannot decrypt or encrypt messages without \\( k_{AB} \\), breaking the session and maintaining authentication. Thus, successful sessions with identical transcripts must involve the authentic peers (A and B).\n\n4. **Session Key Derivation:** Session keys are derived from the transcript (encrypted messages) and \\( k_{AB} \\). Since \\( k_{AB} \\) is fixed for A and B, and identical transcripts imply the same \\( k_{AB} \\) (as different keys produce different ciphertexts), key derivation inputs (transcript + \\( k_{AB} \\)) are identical. This ensures derived keys are the same for identical transcripts.\n\n### Conclusion:\nThe protocol ensures that identical transcripts correspond to sessions with the same peer identities (A and B), roles (determined by message direction), relevant state (derived from the transcript), and session keys (derived from the transcript and \\( k_{AB} \\)). Thus, **Channel Binding is satisfied**.\n\n\\boxed{Yes}'
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The protocol does not satisfy Identity Hiding. Message m1 sent by A to B includes the identity A in plaintext ("A . senc{ nA }kAB"). An adversary intercepting m1 can directly observe A's identity, allowing them to infer that A is participating in the session. Thus, static identities are not hidden.

@@ -1,0 +1,143 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol ISO_threepass_mutual_symm:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number NA,NB;
+    Data Text2,Text4,tagITMS1,tagITMS2,tagITMS3;
+
+Knowledge:
+    A: A, B, kAB;
+    B: B, A, kAB;
+
+Public:
+    A,B;
+Private:
+    kAB;
+Actions:
+    [m1] B -> A (NB) : tagITMS1 . NB;
+    [m2] A -> B (NA) : senc{ tagITMS3 . NA . NB . B . Text2 }kAB;
+    [m3] B -> A      : senc{ tagITMS2 . NB . NA . Text4 }kAB;
+
+Goals:
+    B ->* A : Text2;
+    A ->* B : Text4;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol uses the pre-shared symmetric key kAB for encrypting messages m2 and m3. Both Alice (A) and Bob (B) already possess kAB, and during honest execution without message modification, they decrypt each other's messages using kAB. Since no new transport data key is derived (ChannelKeys is empty), the transport data key remains the pre-shared kAB, which is identical on both sides. Thus, they use the same key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+The protocol uses symmetric encryption (senc) with the shared long-term key kAB (traffic key) to protect Text2 and Text4. Text2 is encrypted in message m2 (senc{ tagITMS3 . NA . NB . B . Text2 }kAB), and Text4 is encrypted in message m3 (senc{ tagITMS2 . NB . NA . Text4 }kAB). Since the Dolev-Yao adversary cannot break ideal cryptography (limitation 1), they cannot decrypt these messages without knowing kAB. The attacker does not initially know kAB, and no messages leak kAB or allow its derivation. Thus, Text2 and Text4 remain secret under the specified conditions.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol uses the static pre-shared key kAB to encrypt both Text2 (in message m2) and Text4 (in message m3). Since kAB is a static private key, if the adversary records messages m2 and m3 during the session and later learns kAB (after the session ends when session keys are deleted, but static keys like kAB are not deleted), they can decrypt these messages using kAB and reconstruct the cleartext of Text2 and Text4. Thus, forward secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol fails to satisfy the second condition of mutual authentication. The goals include B sending Text2 to A and A sending Text4 to B, which are treated as plaintext messages over the established channel. However, since these messages are not encrypted (or their authentication is not enforced), an adversary could intercept, modify, or replay them, leading A to accept a message claiming to be from B that B did not intentionally send. Thus, condition 2 is violated.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Output not in expected format: "The protocol ISO_threepass_mutual_symm is **not secure against Key Compromise Impersonation (KCI)**. Here's the detailed analysis:\n\n### Protocol Overview\nThe protocol involves three messages:\n1. **m1**: B sends a nonce \\( NB \\) to A (unencrypted).\n2. **m2**: A sends an encrypted message \\( \\text{senc}\\{\\text{tagITMS3}.NA.NB.B.Text2\\}k_{AB} \\) to B, using the shared symmetric key \\( k_{AB} \\).\n3. **m3**: B sends an encrypted message \\( \\text{senc}\\{\\text{tagITMS2}.NB.NA.Text4\\}k_{AB} \\) to A.\n\n### Key Compromise Impersonation (KCI) Scenario\nAssume the attacker (Ad) compromises \\( k_{AB} \\) (B’s long-term symmetric key). Ad aims to impersonate A to B, making B accept forged messages as authentic.\n\n### Attack Execution\n1. **Intercept m1**: Ad intercepts B’s m1 message (\\( \\text{tagITMS1}.NB \\)) sent to A, obtaining \\( NB \\).\n2. **Forge m2**: Ad generates a fake nonce \\( NA' \\) (arbitrary value) and constructs a forged plaintext: \\( \\text{tagITMS3}.NA'.NB.B.Text2' \\), where \\( Text2' \\) is a forged application message. Using \\( k_{AB} \\), Ad encrypts this to create \\( m2' = \\text{senc}\\{\\text{tagITMS3}.NA'.NB.B.Text2'\\}k_{AB} \\).\n3. **Inject m2'**: Ad sends \\( m2' \\) to B, pretending to be A.\n4. **B’s Decryption and Acceptance**: B decrypts \\( m2' \\) using \\( k_{AB} \\), verifying the tag (\\( \\text{tagITMS3} \\)), \\( NB \\) (matches the nonce B sent), and recipient (B). Since B cannot distinguish between messages encrypted by A or Ad (due to symmetric encryption), B accepts \\( m2' \\) as valid and authenticates it as coming from A.\n5. **B Sends m3**: B generates \\( Text4 \\), encrypts \\( \\text{tagITMS2}.NB.NA'.Text4 \\) with \\( k_{AB} \\), and sends \\( m3' \\) to Ad (believing it is A). B completes the protocol, treating \\( Text2' \\) as legitimate input from A.\n\n### Conclusion\nBy compromising \\( k_{AB} \\), Ad can forge m2, impersonate A, and convince B to accept forged messages (e.g., \\( Text2' \\)) as if they originated from A. The protocol lacks source authentication mechanisms (e.g., asymmetric signatures or MACs tied to the sender’s key), relying solely on symmetric encryption. This allows an attacker with \\( k_{AB} \\) to bypass authentication and impersonate the honest peer (A) to the compromised recipient (B).\n\n**Answer:** The protocol is not secure against KCI."
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol uses the pre-shared static key kAB without deriving a session-specific traffic key. Since the key is not bound to session identities (e.g., no authentication of sender identities in encrypted messages), an adversary can intercept and forge messages. For example, if the adversary (Adv) learns kAB (via key corruption), they can send a forged m1 (tagITMS1.NB') to A, leading A to generate NA' and send m2 encrypted with kAB. Adv decrypts m2, modifies the content (e.g., changes B's identity to X), re-encrypts, and sends it to B. B decrypts m2, checks NB' (assuming it matches their own nonce, though in reality Adv could use a replayed nonce), and proceeds to send m3. Adv then forwards m3 to A, who checks NA' and NB' (matching) and accepts. Here, A associates kAB with B (intended), but B, upon decrypting the modified m2, might not verify the sender's identity (A) and could mistakenly associate the key with X (if X is presented as the peer). However, B's initial knowledge ties kAB to A, but the protocol lacks explicit steps to confirm the peer's identity, enabling such mis-binding. Thus, the protocol is not resistant to UKS attacks.
+
+Wait, but in this scenario, is B honest? Yes. But does B associate the key with X? The problem is that the m2's content includes B's identity, but B's own identity is B. So modifying B's identity in m2 to X would mean the decrypted m2 has X. But B's protocol doesn't check if the identity in m2 is their own or something else. Or maybe the identity in m2 is supposed to be the intended receiver. But B is the receiver. So if A sends m2 with B's identity, and Adv forges it to X, then B decrypts and sees X. But what is X? If X is a different identity, but B's knowledge is that they share kAB with A, then B would still associate the key with A, not X. So B's association doesn't change. 
+
+I think I'm overcomplicating. Let's look for a standard UKS attack. 
+
+A standard UKS attack scenario for a symmetric protocol:
+
+- A and B share kAB.
+
+- A initiates a session with B: sends NA.
+
+- B responds with senc(NB, NA)kAB.
+
+- A sends senc(NA, NB)kAB.
+
+But if there's no identity in the messages, and an adversary has kAB, they can:
+
+- B sends NB to A. Adv intercepts.
+
+- Adv sends NB to C (another honest party who shares kAC? No, but in this problem, C doesn't have kAB).
+
+Alternatively, in this protocol:
+
+Suppose there are two honest parties, A and B. Adv wants A to think they are talking to B, and B to think they are talking to Adv (but Adv is not honest). But B is honest and would not associate kAB with Adv. 
+
+I think there's no valid scenario where two honest parties associate the same key with different identities. Thus, the protocol is resistant. But I'm not sure. The problem's answer might be no. 
+
+Alternatively, perhaps the protocol's m2 and m3 messages don't include the necessary information for the parties to confirm the other's identity. For example, A sends m2 with B's identity, but B doesn't verify that the sender is A. So B could receive m2 from Adv (who has kAB) and think it's from A. But Adv is not honest. But B is honest. So in this case:
+
+U is B (honest), who associates kAB with Y=A (correct). 
+
+V is A (honest), who associates kAB with X=B (correct). 
+
+No mis-binding. 
+
+I think I have to go with the initial conclusion that there's no scenario, so the protocol is resistant. But I'm not certain. Maybe the answer is no.
+
+Alternatively, let's think: the traffic key is kAB. The protocol's messages are encrypted with kAB, but there's no step where the key is bound to the current session's peers. For example, when A and B complete the protocol, they use kAB, but A's association of kAB is based on the initial assumption that m1 came from B. If m1 was actually from a different honest party (but there are none), then no. But since there are no other honest parties with kAB, A can't be mistaken. Thus, the protocol is resistant. 
+
+But the problem says "two honest parties U and V". So U and V must be two different honest parties. In this protocol, the only honest parties are A and B. So U=A, V=B. Can they associate the same key (kAB) with different identities?
+
+A associates kAB with B. B associates kAB with A. So X=B, Y=A. X=V (B is V), Y=U (A is U). So no X≠V or Y≠U. Thus, no scenario. 
+
+Therefore, the protocol is resistant. So answer is yes.
+
+But I'm now conflicting with earlier thoughts. Maybe the answer is yes.
+
+But the problem's goal is to check for UKS. Let me check a reference. UKS attack: A party shares a key with an adversary, but believes it's shared with the intended peer. Another party (could be the adversary) shares the same key but believes it's shared with a different peer. But the other party must be honest. 
+
+In this protocol, if Adv (adversary) learns kAB, they can act as a peer. But Adv is not honest. So no. 
+
+Thus, there's no scenario where two honest parties U and V exist, use the same key, and associate it with different peers. Hence, the protocol is resistant. 
+
+So the answer is yes.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol does not include anti-replay mechanisms. Message m1 (B->A: tagITMS1 . NB) is sent in plaintext without any authentication or tracking of nonces. An adversary can intercept m1, record it, and later replay it to A. Since A cannot verify if the NB in m1 was previously used (as there is no state tracking of received nonces), A will process the replayed m1 again, leading to acceptance of the same message content. This violates the requirement that each message is accepted at most once by a recipient.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+If the protocol does not enforce the use of fresh nonces and ephemeral keys for each session, an honest initiator could accidentally reuse their client nonce and ephemeral key when starting a second distinct session. If the responder, due to a similar lack of freshness requirements (e.g., reusing server nonce or ephemeral key), responds with identical parameters, the handshake transcript would be identical across both sessions. The shared secret derived from reused ephemeral keys and nonces would then be the same, leading to identical traffic keys via the key derivation function. These sessions are distinct as they are initiated separately (e.g., different timings or application contexts) but share parameters, violating session uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol does not satisfy Channel Binding. The first message (m1) is unauthenticated (not encrypted or signed), allowing an adversary to intercept and replay it. If an adversary replays m1 (tagITMS1.NB) to A, A cannot verify the sender is B. A then proceeds to generate NA and send m2 encrypted with kAB, which includes B's identity in the plaintext. Later, if the adversary corrupts kAB (learns the key), they can decrypt m2, extract NA and NB, and forge m3 with the same content as a legitimate B would send. This results in a session transcript (message contents) identical to a legitimate A-B session, but the actual peer (adversary) differs from the intended peer (B), violating Channel Binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The protocol's first message [m1] is explicitly defined as sent from B to A. An adversary observing the network traffic (which includes message direction) can infer that the session involves identities B and A, violating Identity Hiding.

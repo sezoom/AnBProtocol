@@ -1,0 +1,93 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol two:
+
+Declarations:
+    xor/2;
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number N;
+    Data M;
+    Symmetric_key Ks;
+    Function xor;
+
+Knowledge:
+    A : A, B, Ks;
+    B : A, B, Ks;
+
+
+Public:
+    A, B;
+Private:
+    ks;
+
+Actions:
+    [m1] A -> B (N) : N;
+    [m2] B -> A     : xor(N, Ks);
+    [m3] A -> B (M) : senc{xor(M, N)}Ks;
+
+Goals:
+    M secret between A,B;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both parties can derive the same values without modification: B sends `xor(N,Ks)`; since A knows `Ks`, A recovers `N` as `xor(xor(N,Ks),Ks)=N`. With the same `N` and shared `Ks`, A encrypts `senc{xorm(M,N)}Ks` and B decrypts using the same `Ks` and computes the same `xor(M,N)` (and thus the same transport key material, if derived from `N`/`Ks`).
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic key is `Ks` (used in `xor(N, Ks)` and as the symmetric key in `senc{...}Ks`). Message `[m2]` leaks `xor(N, Ks)` on a network the attacker fully controls; since `[m1]` sends `N` in clear, the attacker can compute `Ks = xor(N, xor(N, Ks))` (XOR cancellation). Thus the attacker learns the traffic key and can decrypt `[m3]` to get `xor(M, N)` and then recover `M` using the known `N`.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+If the adversary records message [m3] `senc{xor(M,N)}Ks` and later (after session end) learns the long-term pre-shared key `Ks`, they can decrypt [m3] to obtain `xor(M,N)`. Since `N` was sent in clear in [m1], the adversary can compute `M = xor(xor(M,N), N)`. Therefore past application data is recoverable after key compromise, so Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol has no identities or authenticators bound to the handshake messages: an active attacker can relay \[m1\] and \[m2\] between A and B (unknown key-share/relay), causing honest A to complete “with B” while B’s participation is not cryptographically tied to A’s peer-identity claim. Also, the established channel lacks per-message origin authentication: \[m3\] is only symmetric encryption of `xor(M,N)` under `Ks`, so anyone with `Ks` (including an attacker after later key corruption) can forge messages that A would accept as “from B”, violating the second condition.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+KCI breaks authentication/impersonation resistance: if the attacker compromises **B’s long‑term key `Ks`**, they can impersonate **A to B** by choosing any `N` (m1), then sending m3 as `senc{xor(M,N)}Ks` for any `M` they want. Since B uses only `Ks` to decrypt and has no mechanism to verify that A created the ciphertext (no signature/MAC tied to A), B will accept the message as coming from A.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol derives its “traffic key” effectively as the long-term symmetric key `Ks` (used directly in `xor(N,Ks)` and in `senc{…}Ks`) and does not bind peer identities (A/B), roles, or a transcript to what is encrypted/MACed. An active adversary can run two parallel sessions with A and B, forwarding `N` and `xor(N,Ks)` between them so both accept and use the same `Ks`-based session, while A can believe it is talking to the adversary (or some other identity/role context) and B believes it is talking to A (or vice versa). Because there is no authentication of identities in any message, the same key can be accepted under different peer-identity associations (UKS/identity mis-binding).
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+B can be replayed into accepting the same old `[m3]` again: the attacker records a prior valid run’s `N` and `senc{xor(M,N)}Ks`, then later replays `[m1]=N` to trigger `[m2]=xor(N,Ks)` from B and replays the old `[m3]`. Since B has no freshness check (no session identifier, nonce cache, or monotonic counter) it will accept the replayed `[m3]` as a valid message for this “new” session.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol has no session identifier or key derivation: the only “traffic key” is the long‑term shared key `Ks`, reused across all runs. Hence an honest party can start two distinct sessions (fresh `N1` and fresh `N2`) that both “end with” the same traffic key `Ks`, violating the “at most one session per traffic key” requirement. Moreover, the handshake transcript does not bind a unique session key either (it is just `N ; xor(N,Ks)`), so multiple sessions can be distinct while sharing the same traffic key, enabling session merging/duplication by definition.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The transcript does not bind identities/roles to the derived “keys”: `xor(N,Ks)` and `senc{xor(M,N)}Ks` contain no explicit session/peer identifiers, and `N` is unauthenticated. An active Dolev–Yao attacker can replay/relay `N` between concurrent sessions (unknown key-share/reflection style), causing two sessions to end with the same final transcript while the parties have different peer/session views.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Ks is a static long-term symmetric key shared by A and B and is used directly in messages [m2] (`xor(N,Ks)`) and [m3] (`senc{...}Ks`). A passive/active adversary recording a session can later correlate these keyed computations to the specific long-term key (and thus the specific A,B pair) once any static key–identity mapping is known, so the session transcript is not identity-hiding.

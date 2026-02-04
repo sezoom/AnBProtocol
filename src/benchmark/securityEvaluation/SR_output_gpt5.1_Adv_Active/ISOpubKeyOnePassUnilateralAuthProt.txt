@@ -1,0 +1,118 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 0
+Goals violated (no)    : 10
+Success rate           : 0.0% yes / 100.0% no
+========================================
+
+Protocol ISO_onepass_pk:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B;
+    Number NA;
+    Data    Text1,tagISO_onepass_pk1,tagISO_onepass_pk2;
+    Mapping pk,sk
+
+Knowledge:
+    A: A, B, pk(A), sk(A), pk(B);
+    B: B,A, pk(B),sk(B), pk(A);
+
+Public:
+    pk(A), pk(B);
+
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [m1] A -> B (NA) :
+        aenc{ tagISO_onepass_pk1 . A . pk(A) }sk(A) .
+        aenc{ tagISO_onepass_pk2 . NA . B . Text1 }sk(A);
+
+Goals:
+    B ->* A : Text1;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+The protocol lets B receive NA and Text1 but never sends back any value derived from NA or Text1 to A, nor any transport key material. There is no step that establishes or confirms a common session/transport key on both sides, so correctness (same key on both ends) is not guaranteed or even defined by this handshake.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic message is `Text1`. It is sent in the second ciphertext:  
+`aenc{ tagISO_onepass_pk2 . NA . B . Text1 }sk(A)`  
+
+Here the "traffic key" is `sk(A)`, which is explicitly declared `Private`. However, in the Dolev–Yao model `aenc/2` with `sk(A)` used as the key is a *public-key style* constructor: encryption with a known public key and decryption with the corresponding private key. Since `sk(A)` is not initially known to the attacker and the encryption is under `sk(A)` (not `pk(A)`), the adversary **can** use the known `pk(A)` to *decrypt* if `aenc` is interpreted as standard asymmetric encryption (encrypt with public, decrypt with private). Under that usual interpretation, the ciphertext is effectively encrypted with a public value, so the adversary can recover `Text1`. Thus Transport-Secrecy for `Text1` does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not have Forward Secrecy because the application data `Text1` is encrypted only with A’s long‑term private key `sk(A)` (as `aenc{ … Text1 }sk(A)`). Under the given model, after the session ends the adversary eventually learns all static private keys, including `sk(A)`. Since past ciphertexts were protected solely by this long‑term key and there are no ephemeral session keys, the adversary can later decrypt and recover `Text1`, violating Forward Secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+For (1): An attacker can start the “handshake” with B while claiming to be some peer X, if the attacker knows sk(X). In this model, A and B both know their own sk, and the adversary is not restricted from corrupting long‑term keys; after corruption they can generate valid signatures as X and complete the handshake with B without X’s participation. Thus the property “if an honest initiator completes the handshake claiming to talk to X, then X must have participated” is not guaranteed.
+
+no  
+For (2): There is no key establishment or secure channel derived from the protocol messages. B only ever sees Text1 inside a message authenticated with sk(A). An active adversary who obtains sk(A) can later forge messages “from A to B” containing arbitrary plaintexts, which B will accept as from A over the “established channel,” even though A never sent them. Therefore the condition that every accepted plaintext from B’s peer must have been intentionally sent by that peer on that channel does not hold.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If B’s long-term key sk(B) is compromised, the attacker can impersonate any honest A to B by sending fresh protocol messages (since B authenticates based only on A’s static key and tags, and does not authenticate B to A or bind the session to an uncompromised key on B’s side). Thus B can be made to accept Text1 as if it came from an honest A, violating KCI resistance.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is not resistant to identity mis-binding / unknown key-share attacks.
+
+Justification (short, specific):
+
+- The traffic key / session information is effectively determined by the two ciphertexts that only depend on A’s signing key sk(A), the nonce NA, and the identities/keys (A, B, pk(A), Text1) that A places inside the encrypted blocks:
+  - m1:  
+    aenc{ tagISO_onepass_pk1 . A . pk(A) }sk(A) .  
+    aenc{ tagISO_onepass_pk2 . NA . B . Text1 }sk(A)
+
+- There is no cryptographic contribution from B (no nonce from B, no ephemeral or static key of B used in a key-agreement computation), so the “session” is unilaterally fixed by A’s signed data. Any party that can verify A’s signature and parse the message derives the same session state from the same message.
+
+- An active adversary can therefore forward or replay A’s message m1, originally sent to honest party B, to a different honest party C. Both B and C can verify A’s signatures and accept:
+  - B accepts the message, associates Text1 (and any derived session state) with peer A.
+  - C also accepts the *same* message, derives the *same* session state (same NA, same Text1, same signed blobs) and associates it with peer A as well, even though A never intended to communicate with C.
+
+- In terms of the requested pattern: let U = B and V = C. Both B and C complete a session keyed by the same cryptographic material from A’s message (same NA, same signed structures), but they each believe that this is an independent session with A, and A only created a single logical session. The adversary’s redirection creates multiple honest “sessions” sharing the same key material but bound to different local peers. This constitutes an unknown key-share / identity mis-binding: honest parties accept and share the same session key material under mismatched beliefs about with whom that key is used.
+
+Therefore, the protocol does not provide strong identity-binding of the session state to a unique (U,V) pair and is not resistant to UKS-style attacks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol lacks any mechanism (e.g., session identifiers, timestamps, or nonce linkage across runs) that allows B to distinguish a previously received and accepted `(NA, Text1)` from a newly sent one. A recorded pair of ciphertexts can therefore be replayed later, causing B to accept the same `Text1` again as if it were fresh.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol has no mechanism to derive a traffic key from fresh, session-unique values: there is a single message from A to B containing only:
+- a fixed tag, A, and pk(A), all static, in the first ciphertext, and  
+- a fixed tag, NA, B, and Text1 in the second ciphertext.
+
+If A ever reuses the same NA and Text1 in two logically distinct initiator sessions (e.g., due to poor randomness or intentional reuse), the two messages [m1] are bit-for-bit identical, thus the handshake transcript and any traffic key derived from these fields are identical. Since the protocol does not enforce freshness or incorporate unique session identifiers/ephemeral keys into the computation, it permits multiple distinct sessions (separate protocol invocations by A or B) to share the same transcript and hence the same traffic key, violating Session Uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+Different sessions can share the same final transcript but have different internal views: B only sees values authenticated under sk(A) and never learns or checks A’s view of peer identities/roles or key state. The transcript does not bind B’s session state (e.g., which A, which pk(A), or which intended peer) uniquely, so identical transcripts can arise from distinct logical sessions, violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+A’s static identity and static public key `pk(A)` are sent explicitly inside the first ciphertext `aenc{ tagISO_onepass_pk1 . A . pk(A) }sk(A)`. Even if the adversary cannot decrypt during the session, learning `sk(A)` afterward lets them link this recorded ciphertext structure to A’s identity, so the session is not identity hiding.

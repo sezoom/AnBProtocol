@@ -1,0 +1,111 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol Asym:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B;
+    Number n;
+    Mapping pk,sk;
+
+Knowledge:
+    A: A,B,  pk(A), sk(A), pk(B);
+    B : B,A, pk(B),sk(B),pk(A);
+
+Public:
+    A,B, pk(B), pk(A);
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [a1] A -> B (n) : aenc{ n }sk(A);
+
+Goals:
+    B -> A: n;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The initiator A generates a number n and sends it signed with its private key sk(A). The responder B uses the corresponding public key pk(A) to decrypt the message and recover the same number n. Assuming no message modification, both parties will possess the identical value n.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The message containing the secret `n` is encrypted with the sender's private key `sk(A)`. The corresponding decryption key is the public key `pk(A)`, which is known to the adversary. The adversary can intercept the message `aenc{ n }sk(A)` and use the public key `pk(A)` to decrypt it and learn `n`.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+<justification>The protocol encrypts the message `n` using the sender's static private key `sk(A)`. The corresponding decryption key is the public key `pk(A)`, which is public knowledge. An adversary can intercept the message and immediately use the public key `pk(A)` to decrypt it and learn `n`. Since the message is not confidential from an active adversary during the session, the property of Forward Secrecy, which protects the confidentiality of past sessions, cannot hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The protocol only provides unilateral authentication of A to B. A receives no message from B, and therefore has no way to verify B's participation in the protocol.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+<justification>The attacker's goal is to impersonate A to B. To do this, the attacker must create a message of the form `aenc{ n }sk(A)`. This operation requires the private key of A, `sk(A)`. In the KCI model, the attacker compromises the recipient's key, `sk(B)`, but not the honest sender's key, `sk(A)`. Therefore, the attacker cannot forge the required message, and the impersonation attack fails.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable because the message `aenc{ n }sk(A)` authenticates the initiator (A) but does not specify the intended recipient (B). An attacker can intercept this message and replay it to a different honest party (C). C will successfully verify the message using A's public key and accept `n` as a key shared with A. This results in a state where the initiator A believes it shares key `n` with B, while party C believes it shares the same key `n` with A, which is a classic identity mis-binding/UKS attack.
+
+**Attack Scenario:**
+
+*   **Participants:**
+    *   `A`: Honest initiator
+    *   `B`: Honest intended responder
+    *   `C`: Honest victim responder
+    *   `I`: Intruder (Dolev-Yao adversary)
+
+*   **Key Computation:**
+    *   The session key is the nonce `n`, which is generated unilaterally by the initiator `A`. It is authenticated using `A`'s static signing key `sk(A)`. The identity of the intended recipient is not used in the key computation or the authenticated message.
+
+*   **Message Trace:**
+    1.  `A -> I(B) : aenc{ n }sk(A)`
+        *   `A` wants to establish a key with `B`. It generates a fresh nonce `n` and sends it, signed with its private key `sk(A)`.
+        *   The intruder `I` intercepts this message.
+
+    2.  `I(A) -> C : aenc{ n }sk(A)`
+        *   The intruder `I` forwards the unmodified message from step 1 to `C`.
+
+*   **Result:**
+    *   **A's View:** `A` has completed its protocol run and believes it shares the session key `n` with `B`.
+    *   **C's View:** `C` receives the message, verifies the signature using the public key `pk(A)`, and the verification succeeds. `C` accepts `n` as the session key and believes it shares it with `A`.
+    *   **Mis-binding:** Two honest parties, `A` and `C`, have established the same session key `n`. However, `A` is mistaken about its peer (it thinks it's `B`), and `C` is unaware that it was not the intended recipient. This matches the definition of an identity mis-binding attack.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>The protocol lacks a freshness mechanism. An adversary can intercept the message `aenc{ n }sk(A)` from a legitimate session and replay it to B. B has no way to distinguish this replayed message from a new one, as it contains no nonce or timestamp, and will accept the old value `n` again.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>The protocol lacks a nonce or any other freshness mechanism. The single message `aenc{ n }sk(A)` is deterministic for a given `n`. An honest initiator `A` can start two distinct sessions using the same value for `n`, resulting in two initiator sessions with the same transcript. Similarly, an adversary can replay the message from `A` to `B`, causing `B` to create a second, distinct responder session corresponding to the same transcript.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+<justification>The message `aenc{ n }sk(A)` sent by A does not contain the identity of the intended recipient, B. An active adversary can intercept this message and replay it to another agent, say C. Both B and C would accept the message as valid from A. This leads to two different sessions (one at B, one at C) having the same transcript but different views of the session (B believes the peers are {A, B}, while C believes the peers are {A, C}), which violates the channel binding property.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+<justification>The sender's identity is revealed because the message is signed with the sender's static private key. An adversary can verify this signature using the corresponding public key, which is public knowledge, to identify the sender.

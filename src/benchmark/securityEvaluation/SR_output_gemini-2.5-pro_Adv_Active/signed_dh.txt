@@ -1,0 +1,152 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 7
+Goals violated (no)    : 3
+Success rate           : 70.0% yes / 30.0% no
+========================================
+
+Protocol SIGNED_DIFFIE_HELLMAN:
+Declarations:
+    aenc/2;
+    senc/2;
+    hash/1;
+    g/0;
+    kdf/2;
+
+Types:
+    Agent A,B;
+    Number x,y,RA,RB;
+    Function hash,kdf;
+    Mapping pk,sk;
+
+Knowledge:
+    A : A, B, pk(A), sk(A), pk(B);
+    B : A, B, pk(B), sk(B), pk(A);
+Public:
+   A,B, pk(A), pk(B), g();
+
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [step1] A -> B (x) :
+        g()^x;
+
+    [step2] B -> A (y) :
+        g()^y .
+        senc{ aenc{ hash(g()^y . g()^x) }sk(B) }kdf( (g()^x)^y , "STS" );
+
+    [step3] A -> B () :
+        senc{ aenc{ hash(g()^x . g()^y) }sk(A) }kdf( (g()^y)^x , "STS" );
+
+Goals:
+    B -> A : hash(g()^x . g()^y);
+    A -> B : hash(g()^x . g()^y);
+
+    DHkey secret between A,B;
+
+ChannelKeys:
+    K(A,B): kdf( (g()^x)^y , "STS" );
+    K(B,A): kdf( (g()^x)^y , "STS" );
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both the initiator (A) and the responder (B) compute the Diffie-Hellman shared secret. A computes `(g^y)^x` and B computes `(g^x)^y`. These two values are mathematically equal (`g^(xy)`). Since both parties apply the same key derivation function `kdf` with the same literal `"STS"` to this identical shared secret, they derive the same transport data key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+The traffic key `kdf((g^x)^y, "STS")` is derived from the Diffie-Hellman shared secret `g^(xy)`. An attacker observing the public values `g^x` and `g^y` cannot compute the shared secret without solving the Computational Diffie-Hellman problem, which is assumed to be intractable. The protocol does not leak the exponents `x` or `y`, or the resulting key, in any other message.
+
+---3: Forward Secrecy ---
+Result: yes
+Reasoning:
+The session key is derived from an ephemeral Diffie-Hellman exchange (`g^x`, `g^y`). The long-term private keys, `sk(A)` and `sk(B)`, are only used to sign the public components of this exchange for authentication. The security of the session key depends on the ephemeral secrets `x` and `y`, which are deleted after the session. Compromising the long-term keys `sk(A)` and `sk(B)` later does not reveal `x` or `y`, and thus does not allow the adversary to compute the past session key.
+
+---4: Mutual Authentication ---
+Result: yes
+Reasoning: (not provided)
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+<justification>In order to impersonate an honest party A to the compromised recipient B, the attacker must successfully complete the protocol run with B. The protocol requires the initiator (the party being impersonated, A) to send a message in step 3 containing a signature over the session transcript, created with A's private key (`sk(A)`). According to the KCI model, the attacker has compromised B's key (`sk(B)`) but not the honest party A's key (`sk(A)`). Therefore, the attacker cannot generate the required signature to complete step 3, and the impersonation attempt will fail.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable because the signed authenticators do not include the identities of the participants. The signed data, `hash(g^x . g^y)`, is ambiguous about the sender and receiver. This allows an adversary to mount an Unknown Key-Share (UKS) attack by relaying messages between two honest parties. One party (e.g., Bob) will believe they share a key with the other honest party (Alice), while Alice will believe she shares the same key with the adversary.
+
+**Attack Scenario:**
+
+Let A and B be honest parties, and M be the adversary.
+
+1.  **`A -> M : g^x`**
+    *   Alice initiates a session with Mallory, sending her ephemeral public key `g^x`.
+
+2.  **`M(A) -> B : g^x`**
+    *   Mallory initiates a session with Bob, impersonating Alice by forwarding `g^x`.
+
+3.  **`B -> M : g^y, senc{ aenc{ hash(g^y . g^x) }sk(B) }K`**
+    *   Bob, believing he is talking to Alice, generates his ephemeral key `g^y`, computes the session key `K = kdf((g^x)^y, "STS")`, and sends back his ephemeral key along with his signature on `hash(g^y . g^x)`, encrypted with `K`.
+
+4.  **`M -> A : g^y, senc{ aenc{ hash(g^y . g^x) }sk(M) }K`**
+    *   Mallory forwards `g^y` to Alice. She computes the same key `K = kdf((g^x)^y, "STS")`. She cannot use Bob's signature, so she creates her own signature on the same hash, `hash(g^y . g^x)`, using her key `sk(M)`, and sends it to Alice, encrypted with `K`.
+
+5.  **`A -> M : senc{ aenc{ hash(g^x . g^y) }sk(A) }K`**
+    *   Alice computes `K = kdf((g^y)^x, "STS")`. She decrypts Mallory's message and successfully verifies the signature using `pk(M)`. Believing she has a secure session with Mallory, she sends her own encrypted signature to complete the protocol.
+
+6.  **`M -> B : senc{ aenc{ hash(g^x . g^y) }sk(A) }K`**
+    *   Mallory forwards Alice's encrypted signature to Bob.
+
+**Result:**
+
+*   **Alice's View:** Alice has successfully completed a session and believes she shares key `K` with **Mallory**. She verified Mallory's signature in step 5.
+*   **Bob's View:** Bob receives Alice's message in the final step. He decrypts it with `K` and successfully verifies the signature using `pk(A)`. He believes he shares key `K` with **Alice**.
+
+This is a successful UKS attack. Alice and Bob share the same key `K`, but Bob is mistaken about his peer; he thinks it's Alice, but Alice has established the key with Mallory.
+
+---7: Resistance against Replay Attack ---
+Result: yes
+Reasoning:
+The protocol is resistant to replay attacks because the authenticators in steps 2 and 3 are encrypted with a session key, `kdf((g^x)^y, "STS")`, which is derived from the ephemeral Diffie-Hellman shares `g^x` and `g^y`. An honest party will generate a fresh DH share for each new session. This ensures that any new session instance will have a unique session key. An attacker replaying a message from a previous session (e.g., step 3) will find that the recipient has generated a new key for the current session, causing the decryption of the replayed message to fail.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>
+The protocol is vulnerable to a key-fixing attack that violates session uniqueness. An adversary can force a responder to establish two logically distinct sessions that compute the exact same traffic key. This happens if the adversary, acting as the initiator, sends the group identity element (e.g., `1`, which can be computed as `g^0`) as its ephemeral public key.
+
+Here is the attack scenario leading to two distinct responder sessions at `B` with the same key:
+
+**Session 1:**
+1.  The adversary `I`, impersonating `A`, initiates a session with the honest responder `B`.
+2.  `I(A) -> B`: `1` (the adversary sends the group identity element as `g^x`).
+3.  `B` receives `1`, starts a new responder session `S_B1`, and generates a fresh ephemeral secret `y1`.
+4.  `B` computes the shared secret: `(g^x)^y1 = 1^y1 = 1`.
+5.  `B` derives the traffic key: `K1 = kdf(1, "STS")`.
+6.  `B` sends its response `g^y1, Auth_B1` and waits for the final message.
+
+**Session 2:**
+1.  The adversary `I`, again impersonating `A`, initiates a second session with `B`.
+2.  `I(A) -> B`: `1` (the adversary sends the same identity element again).
+3.  `B` receives `1`, starts a new, logically distinct responder session `S_B2`, and generates a new fresh ephemeral secret `y2` (where `y2 != y1`).
+4.  `B` computes the shared secret: `(g^x)^y2 = 1^y2 = 1`.
+5.  `B` derives the traffic key: `K2 = kdf(1, "STS")`.
+
+**Result:**
+The honest responder `B` has two distinct sessions, `S_B1` and `S_B2` (differentiated by its own fresh secrets `y1` and `y2`), but both sessions end with the same traffic key (`K1 = K2`). This is a direct violation of the session uniqueness property, which states there can be at most one honest responder session for any given traffic key. The protocol lacks the necessary validation step to check that received ephemeral public keys are not the identity element.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning: (not provided)

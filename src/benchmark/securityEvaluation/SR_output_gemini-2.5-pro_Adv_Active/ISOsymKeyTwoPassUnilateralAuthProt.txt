@@ -1,0 +1,131 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 5
+Goals violated (no)    : 5
+Success rate           : 50.0% yes / 50.0% no
+========================================
+
+Protocol ISO_twopass_symm:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number NB;
+    Data    Text2,tagITS1,tagITS2;
+    Symmetric_key skAB;
+
+
+Knowledge:
+    A: A, B, skAB;
+    B: B, A, skAB;
+
+Public:
+    A,B;
+Private:
+    skAB;
+Actions:
+    [m1] B -> A (NB) : tagITS1 . NB;
+    [m2] A -> B      : senc{ tagITS2 . NB . B . Text2 }skAB;
+
+Goals:
+    B ->* A : Text2;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol is based on a pre-shared symmetric key, skAB. The `Knowledge` section specifies that both honest agents A and B are initialized with the same key. Agent A uses skAB for encryption in message `m2`, and agent B uses the same key for decryption.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning: (not provided)
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The confidentiality of the application data `Text2` relies solely on the long-term pre-shared key `skAB`. If an adversary records the ciphertext `senc{ tagITS2 . NB . B . Text2 }skAB` and later compromises `skAB`, they can decrypt the recorded message and recover the cleartext `Text2`. The protocol does not establish any ephemeral session keys.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The protocol does not provide mutual authentication because the responder A cannot authenticate the initiator B. An active adversary can impersonate B by sending the first message `tagITS1 . N_I` to A. A will then respond to the adversary, believing it is communicating with the legitimate B, thus breaking the authentication of B to A.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: yes
+Reasoning:
+The attacker compromises the recipient B's long-term key, skAB. The attacker intercepts the challenge NB from B. Since the attacker knows skAB, they can forge the response message senc{ tagITS2 . NB . B . Text2' }skAB, impersonating A. B receives this message, decrypts it with its compromised key skAB, and since the nonce NB and identity B are correct, B incorrectly accepts the message as authentically originating from A.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable because the responder's identity (A) is not included in the encrypted message. An adversary can intercept an initiation message from an honest party (C) to another honest party (A) and redirect it to a third honest party (B). If C happens to share the same key with both A and B, B will respond to C. C will accept B's response, believing it came from A, thus misidentifying its session partner.
+
+**1. Session/Traffic Key Computation**
+
+The protocol does not derive a session-specific traffic key. It uses the long-term pre-shared symmetric key, `skAB`, directly for encrypting the traffic (`Text2`) in the second message. The inputs to the keying material are just the static identities of the two parties, A and B.
+
+**2. Identity Mis-binding / UKS Scenario**
+
+This attack is possible if an initiator uses the same long-term key with more than one potential responder. Let's consider three honest parties: an initiator `C`, and two responders `A` and `B`. `C` shares the exact same symmetric key `sk` with both `A` and `B`. The adversary `I` will trick `C` into believing it is talking to `A`, when it is actually talking to `B`.
+
+*   **Honest Parties:** A, B, C
+*   **Adversary:** I
+*   **Keys:**
+    *   C and A share a symmetric key `sk`.
+    *   C and B share the *same* symmetric key `sk`.
+*   **Initial Beliefs:**
+    *   C wants to start a session with A.
+    *   B is waiting for a session request.
+
+**3. Concrete Message Trace**
+
+Here is the trace of the attack:
+
+1.  `C -> I(A) : tagITS1 . NC`
+    *   `C` (playing the role of initiator) starts a session with its intended peer `A`. It generates a fresh nonce `NC` and sends the first message. The adversary `I` intercepts it.
+
+2.  `I(C) -> B : tagITS1 . NC`
+    *   The adversary `I` forwards the initiation message to `B`, but spoofs the source so that `B` believes the message is coming directly from `C`.
+
+3.  `B -> I(C) : senc{ tagITS2 . NC . C . Text2_from_B }sk`
+    *   `B` (playing the role of responder) receives the request from `C`. It generates a response containing the nonce `NC`, the initiator's identity `C`, and its own data `Text2_from_B`. It encrypts this response using the key `sk` that it shares with `C`. The adversary `I` intercepts this message.
+
+4.  `I(A) -> C : senc{ tagITS2 . NC . C . Text2_from_B }sk`
+    *   The adversary `I` forwards `B`'s response to `C`, making it appear as if it came from `A`.
+
+**Why the parties accept:**
+
+*   **C accepts:** `C` receives the final message. It decrypts it using `sk` (the key it associates with `A`). The decryption is successful because the message was encrypted by `B` using the same key. `C` checks the content: the tag `tagITS2` is present, the nonce `NC` matches the one it sent, and the identity `C` matches its own. All checks pass. `C` has no way to know the message originated from `B` and not `A`. `C` concludes it has a successful session with `A`.
+*   **B accepts:** `B` is the responder. It correctly followed the protocol by responding to a valid-looking request from `C`. From `B`'s perspective, it has successfully authenticated itself to `C`.
+
+**Why their views differ:**
+
+*   **C's View (U=C):** Believes it completed a session with peer `A` (X=A), using key `sk`.
+*   **B's View (V=B):** Believes it completed a session with peer `C` (Y=C), using key `sk`.
+
+The two honest parties, `C` and `B`, have completed a session using the same key `sk`, but their views of the peer identity are different. The UKS condition `X ≠ V` (i.e., `A ≠ B`) is met.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>An attacker can record message `m1` (`tagITS1 . NB`) from a legitimate session between B and A. The attacker can then replay this message to A at a later time. A has no mechanism to check the freshness of the nonce `NB` and will accept it as a valid, new request from B, thus violating the replay resistance property.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>The protocol does not derive session-specific keys. The long-term symmetric key `skAB` is used directly as the traffic key for all sessions. An honest party can initiate multiple, distinct sessions with another party, and all of these sessions will use the same traffic key `skAB`, directly violating the condition that a given traffic key is used in at most one initiator and one responder session.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning: (not provided)

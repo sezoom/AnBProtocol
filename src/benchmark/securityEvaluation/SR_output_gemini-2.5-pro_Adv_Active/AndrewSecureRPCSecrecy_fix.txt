@@ -1,0 +1,95 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol Andrew_Secure_RPC_Secrecy:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent 	A, B;
+    Number 	nA, nB, nB2;
+    Symmetric_key kAB;
+    Function succ;
+
+Knowledge:
+    A: B, kAB;
+    B: A, kAB;
+
+Public:
+
+Private:
+    kAB;
+Actions:
+    [m1] A -> B (nA)   : A . senc{ nA }kAB;
+    [m2] B -> A (nB)   : senc{ succ(nA) . nB }kAB;
+    [m3] A -> B        : senc{ succ(nB) }kAB;
+    [m4] B -> A (nB2)  : senc{ nB2 }kAB;
+
+Goals:
+    B ->  A : (A, B, nA, nB);
+    A ->  B : (A, B, nA, nB);
+    B ->* A : nB2;
+
+    nA  secret between A,B;
+    nB  secret between A,B;
+    nB2 secret between A,B;
+
+ChannelKeys:
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol is based on a pre-shared symmetric key, `kAB`, which is known to both the initiator (A) and the responder (B) at the start. All messages exchanged are encrypted and decrypted using this single, shared key. Since both honest parties use the identical pre-shared key `kAB` for all communication, they are using the same key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning: (not provided)
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol uses a single long-term pre-shared key, `kAB`, to encrypt all session messages. According to the definition, if the adversary learns this key after the session concludes, they can use it to decrypt all previously recorded ciphertexts from that session, thereby reconstructing the cleartext of the application data (`nA`, `nB`, `nB2`). The protocol does not generate any ephemeral session keys that would be independent of the long-term key.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The protocol does not satisfy the second part of the mutual authentication condition. The message `[m4] senc{ nB2 }kAB` sent after the handshake is not tied to the session-specific nonces (`nA` or `nB`). An active adversary can record this message from a past session and replay it to A during a new session. A will accept this replayed message as if B had intentionally sent it in the current session, which is not the case.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+<justification>The attacker compromises the recipient B's long-term symmetric key, kAB. Since authentication is symmetric and relies solely on this shared key, the attacker can use kAB to initiate a session with B, correctly encrypting the nonce nA and decrypting B's challenge to respond with succ(nB). B cannot distinguish the attacker from the legitimate peer A, as both possess the same key, allowing the attacker to successfully impersonate A.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable because the encrypted messages do not include the identities of the participants. This allows for an identity mis-binding attack if one party (e.g., A) reuses the same pre-shared key with two different peers (e.g., B and C). An adversary can intercept a session A intends for B and redirect it to C. A will complete the session believing it is talking to B, while C will complete the same session correctly believing it is talking to A.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>An attacker can record message `m1`, `senc{ nA }kAB`, from a valid session between A and B. The attacker can then replay this message to B at a later time. B will decrypt the message, see a valid nonce `nA`, and accept it as a fresh request to start a new session, as B has no mechanism to check if it has seen this nonce before.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>The protocol uses the same long-term pre-shared key `kAB` as the traffic key for all sessions. An honest party A can initiate two distinct sessions with B, one with nonce `nA1` and another with nonce `nA2`. Both of these logically distinct initiator sessions will use the same traffic key `kAB`, directly violating the condition that for any given traffic key, there is at most one honest initiator session.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a reflection attack. An adversary can intercept A's first message, `senc{ nA }kAB`, and use it to initiate a parallel session with B, pretending to be A. By relaying the messages between A and B, the adversary can cause A (as initiator) and B (as responder) to complete two distinct sessions that share the exact same transcript. However, A and B have different views of the session (different roles), violating the principle that a single transcript must correspond to a single, shared session view.
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning: (not provided)

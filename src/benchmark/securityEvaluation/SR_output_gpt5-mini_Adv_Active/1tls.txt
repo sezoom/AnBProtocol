@@ -1,0 +1,117 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 4
+Goals violated (no)    : 6
+Success rate           : 40.0% yes / 60.0% no
+========================================
+
+Protocol TLS:
+
+Declarations:
+    aenc/2;
+    senc/2;
+    hash/1;
+    prf/3;
+Types:
+    Agent A,B,S;
+    Number NA,NB,Sid,PA,PB,PMS;
+    Data tagTLS1,tagTLS2,tagTLS3,tagTLS4;
+    Function hash,clientK,serverK,prf;
+    Mapping pk,sk
+Knowledge:
+    A : A, B, S, pk(A), sk(A), pk(B), pk(S);
+    B : A, B, S, pk(B), sk(B), pk(A), pk(S);
+    S : S, pk(S), sk(S), B, A, pk(A),  pk(B);
+
+Public:
+    pk(A),pk(B), pk(S), A,B, S;
+Private:
+    sk(A), sk(B), sk(S);
+
+Actions:
+    [m1] A -> B (NA,Sid,PA) :
+        A . B . Sid . NA . PA . tagTLS1;
+
+    [m2] B -> A (NB,PB) :
+        B . A . Sid . NA . NB . PB . tagTLS2
+        . aenc{ B . pk(B) }sk(S);
+    [m3] A -> B (PMS)        : aenc{A . pk(A)}sk(s)
+                               . aenc{PMS}pk(B)
+                               . aenc{hash(NB . B . PMS . tagTLS3)}sk(A)
+                               . senc{ hash( A . B . Sid . NA . NB . PA . PB ) }prf(PMS,NA,NB);
+    [m4] B -> A              : senc{hash( A . B . NA . NB . Sid . PA . PB . PMS . tagTLS4)}prf(PMS,NA,NB);
+
+Goals:
+    /*  B authenticates A on prf(PMS,NA,NB); */
+    B -> A : prf(PMS, NA, NB);
+    prf(PMS,NA,NB) secret between A,B;
+
+ChannelKeys:
+    K(A,B): prf(PMS,NA,NB);
+    K(B,A): prf(PMS,NA,NB);
+
+end
+
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+A chooses PMS and sends it encrypted to B (aenc{PMS}pk(B)), and NA/NB are exchanged in m1/m2. With no message modification and honest parties both know PMS, NA and NB, they compute prf(PMS,NA,NB) identically. In the PSK case PMS is pre-shared, so the same prf is derived on both sides as well.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic key is prf(PMS,NA,NB). Messages m1–m4 are the protocol traces; in particular m3 carries aenc{PMS}pk(B) (the pre‑master secret encrypted under B's public key) and later messages m3/m4 are protected with senc{...}prf(PMS,NA,NB). An active adversary can record m3 and—since the model allows later corruption of long‑term keys—if the attacker later learns sk(B) they can decrypt aenc{PMS}pk(B), recover PMS, compute prf(PMS,NA,NB), and then decrypt the transport ciphertexts. Thus the prf traffic key (and transported data) is not kept secret against later key compromise (no forward secrecy), so Transport‑Secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+Because the pre-master secret (PMS) is carried in m3 as aenc{PMS}pk(B), an adversary who later learns B’s private key (sk(B)) can decrypt that recorded ciphertext, recover PMS, compute prf(PMS,NA,NB) (NA,NB are on the transcript) and thus recover the session key and decrypt the session’s application data. Therefore forward secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: yes
+Reasoning: (not provided)
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+An attacker who knows the recipient's long-term private key (sk(B)) can decrypt the ciphertext aenc{PMS}pk(B) in message m3 to recover PMS, and thus compute prf(PMS,NA,NB). With that session key the attacker can build valid senc{...}prf(PMS,NA,NB) messages (or replay/modify recorded ones) and send them to B; B will accept them as authenticated under the session key and therefore as coming from A. Hence compromising B's static key enables impersonation (and disclosure of the session key).
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The initial client hello (m1) contains only NA, Sid, PA and carries no integrity/freshness protection or binding to the sender (it's unauthenticated). An active adversary can record an earlier m1 and replay it to B later; B has no in-protocol guarantee to detect that the tuple (A,Sid,NA,PA) is a replay and will accept it and proceed (e.g. send m2). Because the first message is unauthenticated and not protected against reuse, messages can be replayed and accepted more than once, so the protocol is not resistant to replay.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The traffic key is prf(PMS, NA, NB) and the protocol does not prevent reuse/replay of the ciphertext that carries PMS or of the messages that fix NA and NB, so an attacker can cause two distinct session instances to end up with the same triple (PMS, NA, NB) and thus the same traffic key.
+
+Sketch of the practical replay/duplication scenario (informal, minimal steps):
+- Record a complete honest run between A and B (m1,m2,m3,m4). In that run A chose PMS and NA, B chose NB, and both derived K = prf(PMS,NA,NB).
+- The adversary keeps the recorded ClientKeyExchange (the aenc{PMS}pk(B) and the associated signed/hash fields) and the ServerHello (m2) messages.
+- Later the adversary replays the recorded ClientKeyExchange into B in the context of a fresh responder session instance at B that uses the same NB (this can be achieved if B reuses NB or if the attacker replays the recorded m2 to A so that A’s subsequent messages line up with B’s NB — the model places no constraint that nonces or Sid must be fresh or single-use).
+- B decrypts the replayed aenc{PMS}pk(B), recovers the same PMS, verifies the signed/hash field (it contains the same NB so verification passes), and computes prf(PMS,NA,NB) — the same K as in the recorded run.
+- B has now created a distinct responder session instance (a later run, separate local session object) that ends up with the very same traffic key K. The two sessions are genuinely different runs (occur at different times and correspond to different session instances at endpoints), yet they share identical handshake transcript items and the same derived key.
+
+Why this violates Session Uniqueness:
+- The key derivation depends only on PMS, NA, NB; the protocol places those values inside ciphertexts/authenticated fields that the adversary can replay and does not bind them in a way that forbids replay into a distinct session instance.
+- The model allows the adversary full network control and does not force nonces/Sid/PMS to be globally unique, so identical (PMS,NA,NB) triples can appear in two different session instances and yield identical traffic keys.
+
+Hence the protocol (as specified) is vulnerable to session merging/duplication and does not satisfy Session Uniqueness.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+A and B identities are sent in the clear (e.g. m1 = "A . B . Sid . NA . PA . ...", m2 = "B . A . Sid . NA . NB . PB . ..."), so an eavesdropper can read which principals are involved. Certificates/signatures present (aenc{B . pk(B)}sk(S), aenc{A . pk(A)}sk(S)) also reveal identities (signatures do not hide their plaintext), and pk(A), pk(B) are public. Thus an adversary observing the session (without needing any static private keys) can determine the static identities, so Identity Hiding is not satisfied.

@@ -1,0 +1,112 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol ten:
+
+Declarations:
+    aenc/2;
+    senc/2;
+    h/1;
+
+Types:
+    Agent A,B;
+    Symmetric_key Kf;
+    Data M;
+    Function h;
+    Mapping pk,sk;
+
+Knowledge:
+    A : A,B, sk(A), pk(A),pk(B), M;
+    B : B,A, sk(B), pk(B), pk(A);
+
+Public:
+    A,B,pk(A), pk(B);
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [msg1] A -> B (Kf) : A . pk(A) . Kf . aenc{ Kf }sk(A);
+    [msg2] B -> A      : B . pk(B) . h(Kf);
+    [msg3] A -> B      : aenc{ senc{ M }Kf . A . B }pk(B);
+
+Goals:
+    B ->* A : Kf;
+
+ChannelKeys:
+    K(A,B): Kf;
+    K(B,A): Kf;
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The initiator A freshly chooses Kf, sends it in the clear and also signs it via aenc{Kf}sk(A); B learns exactly this Kf from msg1 and echoes only h(Kf) in msg2. Since the model forbids message modification in the question, both parties derive the same Kf and then use it symmetrically as K(A,B) and K(B,A), so the correctness goal holds.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic key Kf is sent in the clear in msg1 as part of `A . pk(A) . Kf . aenc{Kf}sk(A)`. Since the Dolev–Yao adversary controls the network and initially does not know Kf, they can learn Kf directly from this plaintext field when intercepting msg1, violating Transport-Secrecy.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not provide Forward Secrecy. The session key Kf is sent in the clear in msg1:
+  
+  [msg1] A -> B (Kf) : A . pk(A) . Kf . aenc{ Kf }sk(A);
+
+An active adversary controlling the network can directly read Kf from this message during the session. Even if later all session keys are deleted and only long-term keys are revealed, the adversary already learned Kf from the transcript and can decrypt senc{M}Kf from msg3. Hence past application data is recoverable, violating Forward Secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Condition (1) fails:  
+An active adversary can impersonate B in msg2. After seeing msg1 from A to B, the adversary learns pk(B), pk(A), and intercepts Kf and aenc{Kf}sk(A). Although the adversary cannot decrypt or alter aenc{Kf}sk(A), they can block msg1 to the real B and then send to A a fake msg2:  
+- B' . pk(B) . h(Kf')  
+for any chosen Kf'. A has no way to verify that msg2 actually came from B or that h(Kf') corresponds to the Kf it sent, so it may complete the “handshake” believing it is talking to B while B never participated.
+
+no  
+Condition (2) fails:  
+There is no authentication of the party using Kf: msg3 is encrypted under pk(B), but the establishment of Kf is not mutually authenticated. An adversary who successfully runs the above impersonation of B (or a similar attack in the opposite direction) can cause A to accept ciphertexts under Kf that A believes come from B, even though B never intentionally sent them on that channel.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Compromising B’s long‑term key sk(B) allows the attacker to decrypt msg3 and learn Kf (since Kf is sent in plaintext in msg1 and used directly as the channel key). The attacker can then impersonate A to B by initiating a fresh run with B, sending a valid msg1 using A’s public data and the known Kf, and then a valid msg3 encrypted under pk(B) and Kf. B will accept these as if they came from A, so the protocol is not KCI‑secure.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+Kf is sent in the clear in msg1 and is not cryptographically bound to the responder’s identity or role. B learns Kf directly from the network and only checks that aenc{Kf}sk(A) verifies under pk(A); this does not tie Kf to “B” in any way. An active adversary can replay msg1 from A→B to another honest party C (relabeling the destination), so that A thinks Kf is with B while C thinks Kf is with A, yet both accept the same Kf under mismatched peer identities. Hence the protocol is not resistant to identity mis-binding / UKS attacks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol has no nonces, timestamps, or session identifiers. All three messages are static functions of long-term keys and M; for a fixed pair (A,B) and key Kf, msg2 and msg3 are identical across sessions. An active adversary who records msg3 = aenc{ senc{M}Kf . A . B }pk(B) can later replay it; B will accept it again using the same Kf. Thus the same ciphertext is valid and accepted multiple times, violating the “at most once” acceptance requirement.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+Traffic key Kf is sent in the clear in msg1 and is not required to be fresh or bound to a unique session identifier; it can be any (possibly reused) symmetric key. Thus an honest initiator can deliberately or accidentally start two distinct sessions reusing the same Kf, yielding two different initiator sessions with the same traffic key and identical msg1 contents. Since msg2 depends only on h(Kf) and identities (also unchanged), these sessions can share the same handshake transcript as well. The model imposes no mechanism (fresh nonces, unique session IDs, or key-derivation from fresh randomness) to prevent such reuse, so the protocol does not ensure Session Uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+Different sessions can end with the same final transcript but disagree on the session state (in particular, on the shared key Kf). The protocol does not bind the identity and role of the peer, nor a unique session identifier, into all cryptographically protected parts of the transcript.
+
+In this protocol:
+- A sends Kf in the clear in msg1, so an adversary can freely substitute or reuse Kf across runs.
+- msg2 only contains h(Kf) with B’s identity and pk(B) in the clear; it does not authenticate that this Kf is uniquely tied to a specific A↔B session instance.
+- msg3 encrypts M with Kf under pk(B) but does not include any value that uniquely identifies the protocol run beyond (A,B), which are public and reusable.
+
+Thus an active adversary can replay or splice messages from different runs so that two different local sessions (with potentially different intended peers or session histories) have identical final transcripts but disagree on the “view” of the session or how Kf was established. This violates the channel binding requirement.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Static identities (A, B) and static public keys (pk(A), pk(B)) are sent in the clear in msg1 and msg2. An adversary observing a single session can directly see which long‑term identities are participating, so Identity Hiding is not satisfied.

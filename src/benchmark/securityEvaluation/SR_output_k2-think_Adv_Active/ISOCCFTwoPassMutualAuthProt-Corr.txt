@@ -1,0 +1,89 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol ISO_twopass_mutual_CCF_CORRECTED:
+
+Declarations:
+    mac/2;
+
+Types:
+    Agent A,B;
+    Number NA,NB,Text1,Text3,tag,tagISOTMCCF1,tagISOTMCCF2;
+    Symmetric_key skAB;
+    Function mac;
+
+Knowledge:
+    A: A, B,skAB;
+    B: B, A,skAB;
+
+Public:
+    A,B;
+Private:
+    skAB;
+Actions:
+    [m1] A -> B (NA) : mac{tagISOTMCCF1. NA. B. Text1. tag}skAB . NA . B . Text1;
+    [m2] B -> A (NB) : mac{tagISOTMCCF2. NB. A. Text3}skAB . NB . A . Text3;
+
+Goals:
+    B ->* A : Text1;
+    A ->* B : Text3;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol uses a pre-shared symmetric key skAB known to both A and B. No new keys are derived during the handshake. Completion of the handshake without message modification implies both parties retain skAB, which is the same on both sides, ensuring they use the same transport data key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The protocol uses MACs (message authentication codes) with the symmetric key skAB to authenticate messages, but MACs do not provide confidentiality. In message m1, A sends Text1 in the clear (as part of the message: mac(...)skAB . NA . B . Text1). Similarly, message m2 from B to A includes Text3 in plaintext. The attacker, who does not initially know skAB, can intercept these messages and directly read Text1 and Text3. Since Text1 and Text3 are transported over the channel and the attacker can learn them without knowing the traffic key (skAB), Transport-Secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol transmits application data messages (Text1 and Text3) in plaintext as part of the messages m1 and m2. The adversary can intercept these messages during the session and directly obtain Text1 and Text3. Even if the static key skAB is compromised later, the cleartext of the application data is already known to the adversary from the intercepted messages. Thus, forward secrecy does not hold because the adversary can reconstruct the cleartext without needing to decrypt any traffic, even after the session ends and session keys (none exist here) are deleted.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+An adversary with knowledge of the shared symmetric key skAB can impersonate peer B during the handshake. For example, if the adversary (acting as B) intercepts A's message m1, they can generate a valid response m2 using skAB without B's actual participation. This violates the first mutual authentication condition: an honest initiator (A) completing the handshake claiming to talk to X (B) does not guarantee B participated. Additionally, the MACs in the protocol do not bind the nonces (NA, NB) between the messages, preventing proper verification that the peer actively responded to the initial nonce, further weakening mutual authentication.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Output not in expected format: 'To determine if a protocol is secure against Key Compromise Impersonation (KCI), where an attacker compromises a recipient’s (R) private key to impersonate an honest peer (S) to R, follow this structured analysis:\n\n### 1. **Protocol Structure and Message Exchanges**  \nFirst, map the protocol’s phases and all messages exchanged between S (sender) and R (recipient). Identify which messages are critical for authentication (e.g., handshake messages, signed data, MACs).\n\n### 2. **Cryptographic Mechanisms**  \nExamine the cryptographic tools used (signatures, MACs, encryption, key derivation). Focus on how messages from S to R are authenticated (e.g., does S sign messages, or are messages MACed with a shared key?).\n\n### 3. **Key Roles and Binding**  \n- **Long-term vs. ephemeral keys**: Determine if R’s long-term private key (SK_R) is used to derive session keys, sign messages, or authenticate S.  \n- **Sender-specific binding**: Check if authentication of S’s messages explicitly ties to S’s secret (e.g., S’s private key, SK_S) or relies on R’s secret (e.g., SK_R or session keys derived solely from SK_R).  \n\n### 4. **Mutual Authentication**  \nVerify if the protocol ensures mutual authentication (S authenticates to R, and R authenticates to S). Even with mutual auth, focus on whether S’s authentication to R depends on SK_R.\n\n### 5. **Compromised SK_R Scenario**  \nAssume the attacker (A) has SK_R. Can A forge messages that R will accept as originating from S *without* needing SK_S? For example:  \n- If S’s messages are MACed using a key derived from SK_R (e.g., \\( K = \\text{HKDF}(\\text{SK}_R, \\text{ID}_S) \\)), A can compute \\( K \\) and generate valid MACs for forged messages, enabling impersonation.  \n- If S’s messages are signed with SK_S (verified via S’s public key, PK_S), A cannot forge S’s signature without SK_S, even with SK_R.  \n\n### 6. **Message/Key Redirection**  \nCheck if SK_R is involved in binding messages to sender identities. If session keys or authentication tags can be reused or redirected using only SK_R, A can exploit this to impersonate S.\n\n### 7. **Attack Vector Simulation**  \nModel a KCI attack:  \n- A intercepts or generates a message intended for R from S.  \n- A uses SK_R to forge authentication material (signatures, MACs) for their own message.  \n- Determine if R accepts the forged message as legitimate from S.\n\n### 8. **Sender Authentication Resilience**  \nEvaluate whether the protocol maintains sender authentication (i.e., R can reliably verify S’s identity) even when SK_R is leaked. If SK_R exposure allows A to bypass S’s identity checks, the protocol is vulnerable.\n\n### 9. **Security Model Compliance**  \nReview if the protocol is proven secure under models accounting for KCI (e.g., the Canetti-Krawczyk model, Bellare’s extended security definitions). Protocols designed to resist KCI explicitly prevent impersonation via compromised recipient keys.\n\n### 10. **Literature Comparison**  \nCompare with known protocols. For example:  \n- **TLS with certificate validation**: Resistant to KCI because server/client authentication relies on their own signatures (SK_S/SK_R), not each other’s keys.  \n- **Protocols using SK_R-derived MAC keys without SK_S input**: Vulnerable, as SK_R leakage enables MAC forging.\n\n### Conclusion  \nThe protocol is **secure against KCI** if:  \n- Messages from S to R are authenticated using S’s secret (SK_S) (e.g., digital signatures with PK_S verification).  \n- Session keys/MAC keys for S’s messages require SK_S (or ephemeral keys from S) alongside SK_R, preventing A from deriving them with SK_R alone.  \n\nIt is **not secure against KCI** if:  \n- Authentication of S’s messages to R relies solely on SK_R (e.g., MACs using SK_R-derived keys without SK_S).  \n- Compromised SK_R allows A to forge valid authentication material (signatures, MACs) for S’s messages without SK_S.  \n\nThus, the protocol’s security against KCI hinges on whether sender authentication is bound to the sender’s secret rather than the recipient’s compromised key.'
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is vulnerable to identity mis-binding/UKS attacks. The MAC in message m1 (A→B) includes B's identity but not A's, so B cannot verify that the message originates from A. Similarly, the MAC in message m2 (B→A) includes A's identity but not B's, so A cannot verify that the message originates from B. An adversary could intercept a valid m1 from A to B, forward it to another honest party C (if C somehow knew skAB, though initially not per Knowledge), but since C isn't declared to know skAB, this isn't possible. However, more critically, if the adversary acts as a middleman, they could relay messages between A and B but alter the perceived identities. For example, Adv could intercept A's m1 (intended for B), modify the B in the message to X (a different identity), and recompute the MAC using skAB (if Adv later corrupts skAB). But under the Dolev-Yao model, Adv can only corrupt keys after the fact. However, during the protocol, even without knowing skAB, Adv could exploit the lack of sender identity in MACs. Suppose Adv forges a message m1' with data including X (not B) but using skAB (if Adv somehow obtained it). B would verify the MAC and see X in the data, but since B's Knowledge includes A, B might still associate the key with A, while A, if tricked into sending m1 to X, would associate the key with X. But given the initial Knowledge, A only knows B. However, the key issue is that the MACs do not bind the sender's identity, allowing an adversary to potentially redirect messages. For instance, if Adv has skAB (after corruption), they could send a modified m1 to B with a fake receiver identity Y, but B's MAC check requires Y to be correct. But if Adv instead uses the original m1 (with B) but makes A think it's sent to Y, since A's m1 includes B, A would detect Y≠B. Alternatively, the protocol fails to include sender identities in MACs, so a valid m1 from A to B could be presented to B as coming from a different sender (though Adv can't forge it without skAB). But the critical flaw is that without sender identity in the MAC, a party cannot definitively authenticate the sender's identity, enabling mis-binding. For example, if B receives a valid m1 (from A) but due to protocol design, B cannot confirm it's from A (assuming another party with skAB exists, even if not initially), B might bind the key to an incorrect identity. Though initially only A and B know skAB, the protocol's structure does not enforce that the sender's identity is verified, leading to potential mis-binding.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol does not include mechanisms to prevent replay attacks. Message m1 (A→B) contains a nonce NA but does not specify that B tracks or checks for NA freshness. An adversary can intercept m1, store it, and replay it later. B would re-verify the MAC (using the same fixed tag and parameters) and accept the message again. Similarly, message m2 (B→A) includes nonce NB, but there is no requirement for A to track NB, allowing replay of m2 to A. Thus, valid messages can be replayed and accepted again, violating resistance against replay.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+Reused nonces or ephemeral keys by an honest party (due to protocol not enforcing fresh randomness) can result in identical shared secrets and thus identical traffic keys for logically distinct sessions. For example, if an initiator reuses their ephemeral public key and nonce in two separate sessions, and the responder also reuses their ephemeral public key and nonce, the derived shared secret and traffic key would be the same despite the sessions being distinct. This violates Session Uniqueness.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning:
+Output not in expected format: "The protocol ISO_twopass_mutual_CCF_CORRECTED satisfies Channel Binding. Here's the step-by-step justification:\n\n### 1. Session Transcript Structure\nThe protocol consists of two messages:\n- **m1**: Sent from A to B, structured as `MAC_1 . NA . B . Text1`, where `MAC_1 = mac(tagISOTMCCF1 . NA . B . Text1 . tag, skAB)` (MAC computed using shared key `skAB`).\n- **m2**: Sent from B to A, structured as `MAC_2 . NB . A . Text3`, where `MAC_2 = mac(tagISOTMCCF2 . NB . A . Text3, skAB)`.\n\nThe session transcript includes the direction (sender→receiver) and content of each message. For two sessions to have the same transcript, their messages must match exactly in both direction and content.\n\n### 2. Peer Identity Binding\n- **m1** explicitly includes the recipient identity `B` in its content. If a message matching m1’s content is received, the recipient must be `B` (since `B` is part of the payload). Thus, any valid m1 message implies the peer is `B`.\n- **m2** explicitly includes the recipient identity `A` in its content. A matching m2 payload implies the recipient is `A`, so the peer is `A`.\n\nSince the transcript directions are fixed (A→B followed by B→A), the session’s peer identities (A communicating with B, and vice versa) are uniquely determined by the transcript.\n\n### 3. Role Consistency\nThe protocol defines m1 as initiated by A (sender) and m2 as responded by B (sender). The transcript’s direction (A→B then B→A) directly specifies roles: A is the initiator, B is the responder. Two sessions with identical transcripts must therefore have the same roles.\n\n### 4. State Uniqueness\nThe transcript’s message content includes session-specific nonces (`NA`, `NB`) and data (`Text1`, `Text3`). For the transcript to be identical, these values must be the same across sessions. Thus, the internal state (nonces and data) derived by both parties is identical when transcripts match.\n\n### 5. Session Key Derivation\nThe protocol uses the shared symmetric key `skAB` (known only to A and B) to compute MACs. Since MACs are ideal (cannot be broken, per limitation 1), a valid MAC in the transcript can only be generated using `skAB`. For two sessions to have identical MACs (and thus identical transcripts), they must use the same `skAB`. As `skAB` is a fixed long-term key shared exclusively between A and B, the session key (or traffic key, if `skAB` is used for this purpose) is consistent across sessions with the same transcript.\n\n### 6. No Ambiguity in Session Context\nThere is no mechanism in the protocol to bind sessions to distinct contexts beyond the peer identities, roles, nonces, and data explicitly included in the messages. The inclusion of peer identities, nonces, and data in MAC inputs and message payloads ensures that any duplicate transcript uniquely identifies the same session parameters (peers, roles, state) and key material.\n\n### Conclusion\nWhenever two sessions share the same transcript, their peer identities, roles, state, and derived session keys (via `skAB`) are identical. Thus, the protocol satisfies Channel Binding.\n\n**Answer:** Yes."
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Static identities (e.g., domain names or user identifiers) are typically embedded in certificates that are transmitted in plaintext during protocol execution, making them observable by adversaries and violating Identity Hiding.

@@ -1,0 +1,109 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 4
+Goals violated (no)    : 6
+Success rate           : 40.0% yes / 60.0% no
+========================================
+
+Protocol ISO_twopass_mutual_symm:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number NA,NB;
+    Data    Text1,Text2,Text3,tag,tagITMS1,tagITMS2;
+    Symmetric_key skAB;
+
+Knowledge:
+    A : A, B, skAB;
+    B : A, B, skAB;
+
+
+Public:
+    A,B;
+Private:
+    skAB;
+
+Actions:
+    [m1] A -> B (NA) : senc{ tagITMS1 . NA . B . Text1 . tag }skAB;
+    [m2] B -> A (NB) : senc{ tagITMS2 . NB . A . Text3 }skAB;
+
+Goals:
+    B ->* A : Text3;
+    A ->* B : Text1;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol does not derive a new session key. Both the initiator (A) and the responder (B) use the pre-shared symmetric key, `skAB`, for all cryptographic operations. Since both honest parties are assumed to possess the same `skAB` at the start, they will use the same key throughout the protocol.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+The secret data, Text1 and Text3, are encrypted with the symmetric key skAB. This key is defined as private and is not known to the attacker, who therefore cannot decrypt the messages.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol relies exclusively on the long-term static symmetric key `skAB` to encrypt all application data (`Text1`, `Text3`). According to the definition, the adversary can learn this key after the session ends. By using the compromised `skAB`, the adversary can decrypt previously recorded messages and reconstruct the cleartext of the application data, thus violating Forward Secrecy. The protocol does not generate any ephemeral session keys.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a replay attack. An adversary can record message `[m1]` from a past session between A and B. At a later time, the adversary can replay this message to B. Since the protocol specification does not mandate that B must check the freshness of the nonce `NA`, B may accept the old message as a new, valid request from A. B would then believe it is in an active session with A, even though A did not participate in this new session. This violates the condition that if B believes it is talking to A, then A must have participated in that specific handshake.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+<justification>The attacker compromises the recipient B's long-term key, which is the shared symmetric key `skAB`. Since the attacker now knows `skAB`, they can forge the first message `senc{ tagITMS1 . NA . B . Text1 . tag }skAB` from scratch, impersonating A. When B receives this forged message, it will successfully decrypt it with its key `skAB` and accept the enclosed data as authentically from A, as there is no other cryptographic mechanism to verify the sender's identity.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to an Unknown Key-Share (UKS) attack. The messages do not include the sender's identity within the encrypted payload. This allows an adversary (Mallory) who shares a key with an initiator (Alice) to mount an attack.
+
+**Attack Scenario:**
+Assume Alice (A) shares the same key `sk` with both an honest Bob (B) and the adversary Mallory (M).
+
+1.  **A -> M:** `senc{ tagITMS1 . NA . M . Text1 . tag }sk`
+    *   Alice initiates a session with Mallory.
+
+2.  **M(A) -> B:** `senc{ tagITMS1 . NA . B . Text1 . tag }sk`
+    *   Mallory decrypts the message, replaces the recipient ID `M` with `B`, re-encrypts, and forwards it to Bob, impersonating Alice. Bob accepts, as the message is correctly encrypted with the key he shares with Alice and contains his ID (`B`).
+
+3.  **B -> M(A):** `senc{ tagITMS2 . NB . A . Text3 }sk`
+    *   Bob replies to Alice. Mallory intercepts the message.
+
+4.  **M -> A:** `senc{ tagITMS2 . NB . A . Text3 }sk`
+    *   Mallory forwards Bob's reply to Alice. Alice accepts, as she was expecting a reply from Mallory, the message is encrypted with the correct key, and it contains her own ID (`A`).
+
+**Result:**
+*   Alice (U) completes the session, believing she shares the key `sk` with Mallory (X=M).
+*   Bob (V) completes the session, believing he shares the key `sk` with Alice (Y=A).
+*   The condition for a UKS attack (X ≠ V) is met, as M ≠ B. Alice is mistaken about her peer's identity.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a replay attack. An attacker can record message 1, `senc{ tagITMS1 . NA . B . Text1 . tag }skAB`, and replay it to B at a later time. B has no mechanism within the protocol to verify the freshness of the nonce NA, and may accept the replayed message as the start of a new session. Furthermore, message 2 does not contain the nonce from message 1 (NA), so an attacker can replay a recorded message 2 to A in response to a new challenge, and A cannot verify that the response is fresh for the current session.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>The protocol does not derive a session-specific key. The `ChannelKeys` section is empty, implying that the long-term pre-shared key `skAB` is used as the traffic key for all sessions between A and B. An honest agent A can start two logically distinct initiator sessions with B at different times. Both of these sessions will use the same traffic key, `skAB`, directly violating the condition that for any given traffic key, there is at most one honest initiator session.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning: (not provided)

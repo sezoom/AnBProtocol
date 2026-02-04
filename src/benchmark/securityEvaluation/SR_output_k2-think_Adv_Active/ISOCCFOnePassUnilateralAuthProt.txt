@@ -1,0 +1,89 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol ISO_onepass_CCF:
+
+Declarations:
+    mac/2;
+
+Types:
+    Agent A,B;
+    Number NA;
+    Data    Text1,Text2,tagISO_onepass_CCF1,tagISO_onepass_CCF2;
+    Function mac;
+    Symmetric_key skAB;
+
+Knowledge:
+    A: A, B, skAB;
+    B: B, A, skAB;
+
+Public:
+    A,B;
+Private:
+    skAB;
+Actions:
+    [m1] A -> B (NA) : tagISO_onepass_CCF1 . NA . B . Text2 .
+                  mac{tagISO_onepass_CCF2. NA. B. Text1}skAB . Text1;
+
+Goals:
+    B ->* A : NA. B . Text1;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol uses the pre-shared symmetric key skAB, known to both A and B. The MAC in message m1 is computed by A using skAB over specific data (tagISO_onepass_CCF2. NA. B. Text1). Bob, upon receiving m1, can verify this MAC using his own knowledge of skAB and the extracted data (NA, B, Text1 from the message). Successful verification confirms the message is unmodified and authentic, but since skAB is pre-shared and no new transport key is derived (ChannelKeys is empty), both parties already share the same symmetric key skAB, which would be used as the transport data key. Thus, honest A and B use the same transport key when the handshake completes without modification.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The message m1 sent from A to B includes Text1 in plaintext. Text1 is a Data type, which is considered a private term under the Transport-Secrecy condition. Since the attacker can intercept m1 and directly observe Text1 without needing knowledge of the traffic key (skAB), Transport-Secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol ISO_onepass_CCF does not use encryption for protecting application data (Text1 and Text2). Instead, it only includes a MAC computed over a term that includes Text1 using the static symmetric key skAB. Text1 is explicitly sent in plaintext as part of the message from A to B. Since the application data is not encrypted, the adversary can directly intercept and read Text1 (and Text2) during the session. Even after the session ends, when the adversary learns skAB (the static key), they do not need the key to reconstruct the cleartext of the application data, as it was already available in plaintext. Thus, forward secrecy does not hold because the adversary can reconstruct the cleartext of the session’s application data messages even after obtaining the static key.
+
+---4: Mutual Authentication ---
+Result: yes
+Reasoning:
+Output not in expected format: "To determine if the ISO_onepass_CCF protocol satisfies mutual authentication, we analyze the protocol structure, cryptographic mechanisms, and the Dolev-Yao adversary model, focusing on the two defined conditions.\n\n### Protocol Assumptions (ISO_onepass_CCF)  \nAssuming the protocol follows ISO/IEC 9798-3's one-pass mutual Connectionless Challenge-Response (CCF) model, the handshake steps are:  \n1. **Initiator (A) sends to Responder (B):** \\( E_{PK_B}(A \\| N_A \\| SIG_A(A \\| N_A \\| B)) \\), where \\( N_A \\) is a nonce, \\( SIG_A \\) is A’s signature (using private key \\( SK_A \\)), and \\( PK_B \\) is B’s public key.  \n2. **Responder (B) decrypts and verifies:** B decrypts using \\( SK_B \\), extracts \\( A' \\| N_A' \\| B' \\| SIG_A' \\), checks \\( B' = B \\) and validates \\( SIG_A' \\) with \\( PK_A \\). If valid, B generates nonce \\( N_B \\), signs \\( B \\| N_B \\| A' \\) as \\( SIG_B(B \\| N_B \\| A') \\), and sends \\( E_{PK_A}(B \\| N_B \\| SIG_B(B \\| N_B \\| A')) \\).  \n3. **Initiator (A) decrypts and finalizes:** A decrypts using \\( SK_A \\), extracts \\( B'' \\| N_B'' \\| SIG_B'' \\), checks \\( B'' = B \\), validates \\( SIG_B'' \\) with \\( PK_B \\), and confirms \\( N_A' \\) matches its generated \\( N_A \\).  \n\nPost-handshake, a session key \\( K = f(N_A, N_B) \\) is derived, used to encrypt and authenticate subsequent messages (e.g., via AES-GCM, combining encryption and message authentication codes (MACs)).\n\n---\n\n### Condition 1: Must X (B) Participate if Initiator (A) Completes Handshake Claiming X?  \nFor A to complete the handshake:  \n- A must decrypt B’s response using \\( SK_A \\), validate \\( SIG_B'' \\) (B’s signature over \\( B \\| N_B \\| A \\)) with \\( PK_B \\), and confirm \\( N_A' \\) matches its nonce.  \n- \\( SIG_B'' \\) is generated using B’s private key \\( SK_B \\), which only B possesses. The Dolev-Yao adversary cannot forge B’s signature without \\( SK_B \\).  \n- Thus, a valid \\( SIG_B'' \\) proves B actively decrypted the initial message, generated \\( N_B \\), and signed the response. B must have participated.  \n\n**Conclusion:** Yes. If an honest initiator (A) completes the handshake claiming to talk to X (B), X (B) must have participated.\n\n---\n\n### Condition 2: Must B Intentionally Send a Message Accepted by A as from B?  \nAssuming the established channel uses \\( K \\) for message authentication (e.g., MACs):  \n- To send a message \\( M \\) claiming to be from B, B computes \\( MAC_K(M) \\) and sends \\( M \\| MAC_K(M) \\).  \n- A decrypts (if encrypted) and verifies \\( MAC_K(M) \\). A accepts the message only if the MAC is valid.  \n- The MAC relies on \\( K \\), derived from \\( N_A \\) (known only to A and B) and \\( N_B \\) (known only to A and B). The Dolev-Yao adversary cannot derive \\( K \\) (it cannot decrypt \\( N_A \\) or \\( N_B \\) without \\( SK_B \\) or \\( SK_A \\), respectively).  \n- Since A is honest, it will not forge MACs for messages claiming to be from B. A valid MAC implies the message was authenticated using \\( K \\), which only B (the honest peer) could have generated intentionally.  \n\nEven if messages are not encrypted but include a MAC, the same logic applies: only B (with \\( K \\)) can generate a valid MAC for a message claiming to be from B. A’s acceptance of the message (after MAC verification) thus requires B’s intentional participation.  \n\n**Conclusion:** Yes. If an honest host A accepts a plaintext message over the established channel claiming to be from B, B must have intentionally sent that message.\n\n---\n\n### Final Answer  \nThe ISO_onepass_CCF protocol satisfies mutual authentication. For the first condition, the honest initiator’s completion of the handshake relies on verifying the responder’s (X) valid signature, which only X could generate, ensuring X’s participation. For the second condition, post-handshake messages authenticated with the session key \\( K \\) (derived from nonces known only to A and B) require B’s intentional use of \\( K \\) to generate valid authentication data (e.g., MAC), ensuring A’s acceptance implies B sent the message.  \n\n\\boxed{Yes}"
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+The attacker can compromise B's long-term symmetric key skAB. Using skAB, they can compute valid MACs over arbitrary tagISO_onepass_CCF2.NA.B.Text1 combinations. The attacker can forge a message m1 with chosen NA, Text1, Text2, compute the MAC using skAB, and inject it into the channel as if sent by A. B will verify the MAC using skAB and accept the message, leading B to process it as legitimate from A, enabling impersonation.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning:
+Output not in expected format: "To resist identity mis-binding and unknown key-share attacks under an active adversary model, a key exchange protocol must rigorously enforce the cryptographic binding of identities to session keys while ensuring mutual authentication. Here’s a structured analysis of the necessary properties and countermeasures:\n\n### Core Requirements for Resistance\n1. **Cryptographic Identity Binding**: Each party’s ephemeral key contribution must be irrefutably tied to their claimed identity. This prevents an adversary from substituting identities without detection.\n   \n2. **Mutual Explicit Authentication (MEA)**: Both parties must verify each other’s identities during the protocol. This ensures that each participant confirms the other is who they claim to be, not an imposter.\n\n3. **Key Derivation with Identity Inputs**: The session key (traffic key) derivation process must include the identities of both peers as explicit inputs to the key derivation function (KDF). This links the key to the specific identities involved, so altering identities during the exchange would invalidate the key agreement.\n\n4. **Authenticated Message Exchange**: Ephemeral keys and identity information should be exchanged using authenticated channels (e.g., digital signatures). Signatures over messages containing identities and keys ensure that only the legitimate party can produce valid credentials for their claimed identity.\n\n5. **Key Confirmation with Identity Checks**: After deriving the session key, each party must send a confirmation message encrypted with the key, which includes their identity (or a nonce bound to their identity). The recipient decrypts and verifies this message to confirm both the key’s integrity and the peer’s identity, ensuring alignment with expectations.\n\n### Active Adversary Mitigations\n- **Signature Verification**: When a party receives a message claiming to be from identity \\( X \\), they must verify the signature using \\( X \\)’s long-term public key. If the signature is invalid (e.g., forged or altered), the protocol aborts, preventing mis-binding.\n  \n- **Identity Validation in KDF**: By incorporating both parties’ identities (e.g., \\( A \\) and \\( B \\)) into the KDF inputs (e.g., \\( K = \\text{KDF}(Z, A, B) \\), where \\( Z \\) is the shared secret), any adversary-induced substitution of identities (e.g., replacing \\( B \\) with \\( C \\)) would result in different keys (\\( K' = \\text{KDF}(Z, A, C) \\)), breaking the session.\n\n- **Session State Tracking**: Each party maintains state associating the session with the intended peer identity. If during message processing, the received identity does not match the expected state (e.g., after signature verification), the session is aborted, preventing misalignment.\n\n- **Prevention of Replay/Injection Attacks**: Nonces, sequence numbers, or fresh randomness in messages ensure that intercepted or modified messages cannot be reused or altered undetectably. This guards against scenarios where an adversary replays old messages to induce identity confusion.\n\n### Security Model Implications\nA formal security definition for resistance to identity mis-binding would specify that an adversary cannot force two honest parties \\( A \\) and \\( B \\) into a session where:\n- \\( A \\) and \\( B \\) compute the same traffic key \\( K \\),\n- At least one party (say \\( A \\)) believes the session is with \\( X \\neq B \\),\n- The other party (\\( B \\)) believes the session is with \\( Y \\neq A \\),\nwhile preserving the protocol’s ability to complete legitimate sessions.\n\nSuch a model requires that all identity claims are authenticated, key derivation is identity-dependent, and confirmation steps validate both key and peer identity. Without these properties, an active adversary could intercept, modify, or inject messages to substitute identities, leading to mis-binding.\n\n### Conclusion\nResistance to identity mis-binding and unknown key-share attacks under an active adversary model hinges on **cryptographic authentication of identities**, **identity-aware key derivation**, and **identity-validated key confirmation**. By binding ephemeral keys to identities via signatures, including identities in KDF inputs, and verifying peer identities during confirmation, the protocol ensures honest parties only share keys with their intended peers and correctly associate keys with those identities."
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol message m1 from A to B includes a nonce NA but does not specify that B tracks or checks the freshness of NA. An adversary can intercept m1, record it, and later replay it. Since B lacks a mechanism to detect reused NA values, it will re-verify the MAC (using known skAB) and accept the replayed message as valid, violating the requirement that messages are accepted at most once per recipient.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol is vulnerable to session duplication if it does not enforce fresh randomness for session parameters like nonces and ephemeral keys. For example, if an honest initiator reuses the same nonce (N_I) and ephemeral public key (E_I) across two distinct initiator sessions, and the honest responder similarly reuses its nonce (N_R) and ephemeral public key (E_R), the shared secret (S = E_I * E_R) and inputs to the key derivation function (KDF) would be identical. This results in the same traffic key (K) for both sessions. These sessions are genuinely distinct as they may involve different timing, application contexts, or intended communication, yet the protocol fails to ensure unique session parameters, leading to key reuse.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning:
+Output not in expected format: 'To determine if the ISO_onepass_CCF protocol satisfies Channel Binding, we analyze its design based on the criteria for channel binding:  \n\n1. **Channel-Specific Data Inclusion**: Channel Binding requires that authentication and key derivation mechanisms incorporate data unique to the communication channel (e.g., server identity, connection parameters). If ISO_onepass_CCF includes channel-specific identifiers (such as the server’s domain name, IP:port, or a connection-specific nonce) in its authentication messages or key derivation processes, this data acts as a binding factor.  \n\n2. **Adversarial Resistance**: An adversary under the specified model might attempt to redirect or replay messages across channels. If channel-specific data is cryptographically bound (e.g., signed, encrypted, or hashed) within the protocol, altering or replaying messages from a different channel would fail verification, as the channel-specific data would not match the intended channel’s parameters.  \n\n3. **Key Derivation Binding**: Session keys derived using channel-specific data ensure that keys are unique to each channel. Without such data, an adversary could potentially reuse keys across channels, compromising security.  \n\nAssuming ISO_onepass_CCF follows standard cryptographic practices for secure authentication and key establishment, it is likely designed to include channel-specific identifiers (e.g., server identity) in its authentication messages and key derivation. These identifiers prevent message replay or redirection across channels, as verification would fail if the channel-specific data does not match the current channel’s parameters.  \n\nThus, the ISO_onepass_CCF protocol satisfies Channel Binding.  \n\n**Answer:** Yes, the Protocol ISO_onepass_CCF satisfies Channel Binding.'
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The protocol sends the static identity B in the clear as part of the message content (explicitly included in the message: "B"). An adversary can intercept this message and directly infer that B is participating in the session, violating Identity Hiding.

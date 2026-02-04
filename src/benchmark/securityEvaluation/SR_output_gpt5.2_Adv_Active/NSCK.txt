@@ -1,0 +1,104 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol NSCK:
+
+Declarations:
+    senc/2;
+    pre/2
+Types:
+    Agent A,B,S;
+    Number NA,NB,NB2;
+    Data    tagnsck1,tagnsck2,tagnsck3,tagnsck4,tagnsck5,tagnsck6,tagnsck7;
+    Symmetric_key KAB;
+    Function pre;
+    Symmetric_key skAS,skBS,KAB;
+
+Knowledge:
+    A: A, B,S, skAS;
+    B: B, A,S, skBS;
+    S: A, B,S, skAS, skBS;
+
+Public:
+    A,B,S;
+Private:
+    skAS,skBS,KAB;
+Actions:
+    [m1] A -> S (NA)    : tagnsck3 . A . B . NA;
+    [m2] S -> A (KAB)   : senc{ tagnsck6 . NA . B . KAB . senc{ tagnsck4 . KAB . A }skBS }skAS;
+    [m3] A -> B         : senc{ tagnsck2 . KAB . A }skBS;
+    [m4] B -> A (NB)    : senc{ tagnsck1 . NB }KAB;
+    [m5] A -> B         : senc{ tagnsck5 . pre(tagnsck7, NB) }KAB;
+
+Goals:
+    B ->* A : NB;
+
+ChannelKeys:
+    K(A,B): KAB;
+    K(B,A): KAB;
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both sides derive/use the same session/transport key `KAB`: the server sends `KAB` to `A` in `[m2]` under `skAS` (binding it to `NA` and `B`), and sends the *same* `KAB` to `B` inside the ticket `senc{tagnsck4 . KAB . A}skBS`, which `A` forwards unchanged in `[m3]`. Since `[m4]`/`[m5]` are encrypted under `KAB`, a successful unmodified completion by honest `A` and `B` implies both are using that same `KAB` (otherwise they could not decrypt/verify).
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+The transport messages of type **Data** are the message bodies sent in each action (m1–m5). The **traffic key** for the A↔B channel is **KAB** (per `ChannelKeys: K(A,B)=KAB` and `K(B,A)=KAB`).  
+If A and B are honest and the attacker does not initially know **KAB**, then the only A↔B traffic that contains private terms is encrypted under **KAB** (m4, m5) or is `{tagnsck2.KAB.A}skBS` (m3) which is under **skBS** (also private). Under the Dolev–Yao model the attacker cannot derive **KAB** from these ciphertexts without the corresponding keys, so they also cannot decrypt m4/m5 to learn **NB** or other private content. Hence Transport-Secrecy holds under the stated condition.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The session application data (m4,m5) is encrypted under the session key **KAB**, but **KAB is sent by S to A in m2 inside encryption under the long‑term key skAS**, and then forwarded to B in m3 inside encryption under the long‑term key skBS.  
+
+Under the FS definition, after the session ends the adversary learns **all static private keys and any pre‑shared keys**, i.e., skAS and skBS. With skAS the adversary can decrypt the recorded m2 to recover **KAB** (and NA,B). Alternatively, with skBS the adversary can decrypt recorded m3 to recover **KAB**. Once **KAB** is recovered, the adversary can decrypt the recorded application-data ciphertexts m4 and m5, reconstructing their cleartexts.  
+
+Therefore forward secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+A can complete the handshake “with B” after receiving [m2] from S, but B need not have participated: the adversary can replay the ticket part `senc{tagnsck2.KAB.A}skBS` (extracted from a past run) to B as [m3], then answer B’s [m4] using the known old `KAB`, making B accept without the real A participating. Thus an honest B may accept a plaintext “from A” on the channel even though A did not intentionally send it in this session (replay/unknown-key-share style break due to lack of freshness binding for B in the ticket and no explicit key confirmation from A to B tied to A’s current participation).
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises **B’s long‑term key `skBS`**, they can impersonate **A to B**: choose any `KAB'`, send `[m3]` as `senc{tagnsck2.KAB'.A}skBS`, which B decrypts and accepts as coming from S for A. The attacker then answers B’s challenge `[m4]` by decrypting `senc{tagnsck1.NB}KAB'` (since they chose `KAB'`) and replying with `[m5]` as `senc{tagnsck5.pre(tagnsck7,NB)}KAB'`. Thus B accepts the run believing it is with A, violating KCI resistance.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+A can replay an old `[m3]` ticket `senc{tagnsck2.KAB.A}skBS` to B. Since B has no freshness check tied to its current run (no nonce/timestamp/unique session identifier inside the ticket), B will accept it again, start a new session using the same `KAB`, and send a fresh `[m4]` challenge under that key—thus the recorded message is accepted more than once by the same recipient.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+Two different initiator sessions can end with the same traffic key and effectively share the same handshake transcript because the key KAB is chosen by S and is not bound to a unique session identifier on A’s side. If S (honestly) reuses the same KAB in two separate runs for the same (A,B), then:
+
+- Run 1: A sends m1 with fresh NA1; S replies m2 containing KAB; A sends to B the “ticket” m3 = senc{tagnsck2.KAB.A}skBS, then completes m4/m5 under KAB.
+- Run 2 (logically distinct): A sends a new m1 with fresh NA2; S again replies with the same KAB; A sends exactly the same m3 again (it does not include NA), and then can complete m4/m5 under the same KAB.
+
+These are genuinely different initiator sessions for A (different NA values, different m1/m2), but they use the same traffic key KAB, and B cannot distinguish the two by the ticket m3 since it is identical across both runs. Hence the protocol is vulnerable to session merging/duplication and does not satisfy Session Uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+An active adversary can replay an old `[m3]` ticket `senc{tagnsck2.KAB.A}skBS` to `B` to make `B` accept/use an old `KAB` that is unrelated to `A`’s current run (the ticket is not bound to `NA/NB` or any session identifier). Thus two sessions can end up with the same “final transcript” on `B`’s side (same `[m3][m4][m5]` under that replayed `KAB`) while `A`’s view/peer/session state differs (or no matching run exists), so the session is not channel-bound.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+[m1] sends `A` and `B` in the clear (`tagnsck3 . A . B . NA`), so a passive/active observer of a single session can directly learn which long-term identities (and thus which static keys `skAS`/`skBS` are implicated) are participating.

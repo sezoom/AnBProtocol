@@ -1,0 +1,102 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol NSLKeyServer:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B,S;
+    Number NA,NB;
+    Data    tagNSLKeyServer1,tagNSLKeyServer2,tagNSLKeyServer3,tagNSLKeyServer4,tagNSLKeyServer5,tagNSLKeyServer6,tagNSLKeyServer7;
+    Mapping pk,sk
+
+Knowledge:
+    A: A, B, S, pk(A), sk(A), pk(S);
+    B: A,B, S, pk(B), sk(B), pk(S);
+    S: A,B,S, pk(A), pk(B), pk(S), sk(S);
+
+Public:
+    A,B,S,pk(A), pk(B), pk(S);
+
+Private:
+    sk(A), sk(B), sk(S);
+
+Actions:
+    [m1] A -> S             : tagNSLKeyServer1 . A . B;
+    [m2] S -> A             : aenc{ tagNSLKeyServer2 . B . pk(B) }sk(S);
+    [m3] A -> B (NA)        : aenc{ tagNSLKeyServer3 . NA . A }pk(B);
+    [m4] B -> S             : tagNSLKeyServer4 . B . A;
+    [m5] S -> B             : aenc{ tagNSLKeyServer5 . A . pk(A) }sk(S);
+    [m6] B -> A (NB)        : aenc{ tagNSLKeyServer6 . NA . NB . B }pk(A);
+    [m7] A -> B             : aenc{ tagNSLKeyServer7 . NB }pk(B);
+
+
+Goals:
+A -> B: NA
+B -> A: NB
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both the initiator (A) and responder (B) receive the same nonce values (NA and NB) through authenticated encryption, and these values are exchanged and confirmed in the protocol. Since the protocol ensures that NA and NB are delivered unmodified and both parties use these values to derive the transport data key, correctness holds: both honest parties will compute the same key if the handshake completes without message modification.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+<justification> The protocol uses public-key encryption for all messages between A, B, and S, but the "traffic key" (the key protecting the transport messages) is the recipient's long-term public key (pk(A) or pk(B)). In the Dolev–Yao model, if the adversary later corrupts a party and learns sk(A) or sk(B), they can decrypt all previously recorded traffic messages (e.g., aenc{tagNSLKeyServer3 . NA . A}pk(B), aenc{tagNSLKeyServer6 . NA . NB . B}pk(A), etc.). Thus, secrecy of NA and NB does not hold under active adversary with post-compromise key exposure, violating the secrecy goal as defined.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+If the adversary learns all static private keys (sk(A), sk(B), sk(S)) after the session ends, they can decrypt all the asymmetric encryptions in the protocol (since all messages are encrypted under long-term keys, not ephemeral keys). This allows the adversary to reconstruct the session nonces NA and NB and thus the cleartext of the session’s application data messages. Therefore, the protocol does not provide Forward Secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification> The protocol does not guarantee mutual authentication under the Dolev–Yao active adversary model. Specifically, there is no cryptographic binding between the nonces (NA, NB) and the identities of the participants in the final messages. An active adversary can replay or interleave sessions (classic man-in-the-middle attack) because the protocol does not ensure that the party who receives NA or NB is the intended peer. For example, B cannot be sure that NA originated from A, and A cannot be sure that NB originated from B, since the messages carrying NA and NB are not authenticated with respect to the session or the peer's identity. Thus, the mutual authentication property as defined is not satisfied.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises the static long-term private key sk(B) of recipient B, they can decrypt any message encrypted to B (e.g., [m3], [m7]), and can also generate valid ciphertexts under pk(B). In particular, the attacker can impersonate any honest initiator A to B by running the protocol with B, crafting messages as if from A, since B will accept any message encrypted under pk(B) and signed by S (whose public key is known). Thus, the attacker can make B accept protocol messages as if they were sent by A, violating KCI resistance.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The NSLKeyServer protocol is **not** resistant to identity mis-binding / unknown key-share (UKS) attacks.
+
+<justification>
+The protocol allows an active adversary to relay messages such that two honest parties, A and B, agree on the same session key (derived from nonces NA, NB), but one or both are mistaken about the peer's identity. Specifically, the protocol does not cryptographically bind the peer's identity into the key confirmation messages (m6, m7). For example, an attacker can relay A's messages to B while substituting identities in the initial requests to S, causing B to believe the session is with a different party than A intended. Both A and B will accept, derive the same key (from NA, NB), but associate it with different peer identities. This is a classic UKS attack scenario.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<m3> and <m6> can be replayed by an attacker: the protocol does not include explicit session identifiers, timestamps, or unique nonces bound to each session in all messages. For example, an attacker can record <m3> (A → B: aenc{tagNSLKeyServer3 . NA . A}pk(B)) and replay it to B in a later session, causing B to accept the old NA as fresh. Similarly, <m6> can be replayed to A. Thus, the protocol is not resistant to replay attacks.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol is vulnerable to session merging/duplication because the session parameters (nonces NA, NB) are chosen freshly by A and B, but the protocol does not bind these nonces or the session to unique session identifiers or transcripts. Specifically, if A initiates two sessions with B using the same NA (either by accident or due to poor randomness), or if B responds with the same NB in two sessions, the resulting traffic keys (if derived solely from NA/NB) and handshake transcripts can be identical for distinct logical sessions. This allows two initiator (or responder) sessions to share the same traffic key or transcript, violating session uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol does not satisfy channel binding because the final session transcript (the sequence of messages) does not uniquely bind the peer identities and roles to the session keys. An active adversary can replay or interleave sessions (e.g., reflect messages or swap identities in the initial messages) such that two different sessions may have the same transcript but different actual peers or roles. The protocol lacks explicit cryptographic binding of both parties’ identities and roles to the session keys and transcript, so two sessions with the same transcript may not guarantee the same view of the session or the same peer identities.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+<justification>  
+Static identities (A, B) are sent in the clear in messages [m1] (A → S: tagNSLKeyServer1 . A . B) and [m4] (B → S: tagNSLKeyServer4 . B . A). An adversary observing the network can directly learn which identities are participating in the session, violating identity hiding.

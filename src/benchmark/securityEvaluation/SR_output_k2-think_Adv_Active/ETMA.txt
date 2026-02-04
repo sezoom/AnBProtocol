@@ -1,0 +1,116 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol OTWAY_REES:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B,S;
+    Number n1,n2,i;
+    Symmetric_key K1,K2,KC;
+
+Knowledge:
+    A: K1, A, B, S;
+    B: K2, A,B,S;
+    S: K1,K2,A,B,S;
+
+Public:
+    A,B,S;
+Private:
+    K1,K2,KC;
+Actions:
+    [step1] A -> B (n1, i) :
+        i . A . B . senc{ n1 . i . A . B }K1;
+    [step2] B -> S (n2) :
+        i . A . B . senc{ n1 . i . A . B }K1 .
+        senc{ n2 . i . A . B }K2;
+    [step3] S -> B (KC) :
+        i . senc{ n1 . KC }K1 .
+        senc{ n2 . KC }K2;
+    [step4] B -> A :
+        i . senc{ n1 . KC }K1;
+
+Goals:
+  A -> B : KC.i.n1.n2;
+  B -> A :KC.i.n1.n2;
+  KC secret between A,B;
+
+ChannelKeys:
+    K(A,B): KC;
+    K(B,A): KC;
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol uses a trusted server S to generate the session key KC. S encrypts (n1, KC) with K1 (known to A) and (n2, KC) with K2 (known to B). B decrypts the K2-encrypted part to retrieve n2 and KC, verifies n2 matches its generated nonce, then forwards the K1-encrypted (n1, KC) to A. A decrypts this using K1, verifies n1 matches its sent nonce, and retrieves KC. Thus, honest A and B derive the same KC.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+KC is only transmitted encrypted with long-term keys K1 and K2, which the adversary does not initially know. Under the ideal cryptography assumption, the adversary cannot decrypt these encrypted terms without knowledge of K1 or K2. Since the protocol endpoints (A and B) are honest and the attacker cannot break cryptography initially, KC remains secret. Even if the adversary later corrupts K1 or K2 (capability 4), this is considered after-the-fact and not part of the run conditions for Transport-Secrecy, which focuses on initial ignorance of the traffic key. Thus, Transport-Secrecy holds.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The adversary can learn the session key KC after the session. After the session ends, A and B delete KC, but the adversary later learns static keys K1 and K2. The protocol's step 3 message from S to B includes senc{ n2 . KC }K2, which the adversary can decrypt using K2 to obtain n2 . KC. The step 2 message from B to S contains senc{ n2 . i . A . B }K2, which the adversary can decrypt with K2 to extract n2. With n2 known, the adversary splits n2 . KC to recover KC. Thus, the adversary can reconstruct application data encrypted with KC, violating forward secrecy.
+
+---4: Mutual Authentication ---
+Result: yes
+Reasoning:
+Output not in expected format: 'The OTWAY_REES protocol does satisfy the condition of mutual authentication as defined. Here\'s the structured analysis:\n\n### **Protocol Overview**  \nThe Otway-Rees protocol enables two parties, A (initiator) and B (responder), to establish a shared session key \\( K \\) with mutual authentication, utilizing a trusted third party (TTP). Key steps (simplified) include:  \n1. **A initiates**: A sends \\( (A, B, N_A) \\) encrypted with \\( K_{AT} \\) (A-T shared key) to T.  \n2. **T processes and responds**: T decrypts, verifies A’s identity, generates \\( K \\) (session key) and \\( N_B \\) (nonce), then sends \\( (B, K, N_B, N_A) \\) encrypted with \\( K_{AT} \\) to A and \\( (A, K, N_B, N_A) \\) encrypted with \\( K_{BT} \\) (B-T shared key) to B.  \n3. **A sends nonce-bound message**: A decrypts, checks \\( N_A \\), and sends \\( (A, N_A, N_B) \\) encrypted with \\( K \\) to B.  \n4. **B verifies and responds**: B decrypts, checks \\( N_A \\) and \\( N_B \\) match T’s message, generates \\( N_C \\), and sends \\( (B, N_C) \\) encrypted with \\( K \\) to A.  \n5. **A confirms**: A decrypts, checks \\( N_C \\), completing mutual authentication.  \n\n\n### **Analysis of Mutual Authentication Conditions**  \n\n#### **1. Handshake Completion Implies Peer Participation**  \nIf an honest initiator (A) completes the handshake claiming to talk to B:  \n- A must have successfully decrypted T’s response (step 2a) and verified \\( N_A \\), confirming T processed A’s initial request.  \n- A then sends a nonce-bound message (step 3) encrypted with \\( K \\). For B to decrypt this message, B must have received \\( K \\) from T (step 2b), which requires B’s participation (since \\( K_{BT} \\) is B’s private key with T).  \n- B responds with its own nonce \\( N_C \\) (step 4), encrypted with \\( K \\). A decrypts and verifies \\( N_C \\), ensuring B actively participated in the handshake.  \n\nThus, A’s completion of the handshake directly requires B’s participation.  \n\n\n#### **2. Accepted Messages Imply Intentional Sending by Claimed Peer**  \nOver the established channel (using \\( K \\)):  \n- Messages are encrypted with \\( K \\), which is only known to A and B (T does not retain \\( K \\), and \\( K_{AT}, K_{BT} \\) are secret, preventing adversaries from decrypting or forging \\( K \\)).  \n- Honest A accepts a decrypted message claiming to be from B only if the message is properly formatted (i.e., includes B’s identity and passes any protocol-specified checks, like nonce verification during handshake).  \n- Since \\( K \\) is secret, any message encrypted with \\( K \\) and decrypted by A must have been encrypted by B (A is honest and would not forge B’s identity). B, being honest, intentionally sent the message if it was encrypted and transmitted.  \n\nEven if a replay attack occurs (adversary resends a legitimate message), the condition focuses on B’s intent to send "that message" (the content) over the channel. While replay violates freshness, the problem’s definition does not explicitly require freshness—only that B intentionally sent the message. Assuming B’s honesty, the original transmission was intentional, and the protocol does not explicitly invalidate old messages. However, the core requirement (B must have sent it) still holds for the message itself, even if replayed.  \n\n\n### **Conclusion**  \nThe Otway-Rees protocol ensures that handshake completion by an honest initiator (A) requires the peer (B) to participate. Additionally, any plaintext message accepted by A over the encrypted channel, claiming to be from B, must have been encrypted by B (due to \\( K \\)’s secrecy) and thus intentionally sent by B (assuming B’s honesty). Thus, it satisfies the given mutual authentication conditions.\n\n**Answer:** Yes, the OTWAY_REES protocol satisfies mutual authentication.'
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Output not in expected format: "The Otway-Rees protocol is not secure against Key-Compromise Impersonation (KCI). Here's the analysis:\n\n### Protocol Overview\nThe Otway-Rees protocol enables parties A (initiator) and B (responder) to establish a session key \\( K_C \\) with the help of a trusted server S, using symmetric keys \\( K_1 \\) (A-S) and \\( K_2 \\) (B-S). Key steps include:\n1. A sends \\( E_{K_1}(A, B, N_A) \\) to S (encrypted with \\( K_1 \\), containing A’s nonce \\( N_A \\)).\n2. S decrypts, verifies A’s identity, generates \\( K_C \\), and sends \\( E_{K_1}(B, N_A, K_C, E_{K_2}(A, K_C, N_A)) \\) back to A.\n3. A decrypts, checks \\( N_A \\), and forwards \\( E_{K_2}(A, K_C, N_A) \\) to B.\n4. B decrypts \\( E_{K_2}(...) \\) using \\( K_2 \\), extracting \\( (A, K_C, N_A) \\).\n\n### KCI Attack Scenario (Compromised \\( K_2 \\))\nAssume the attacker compromises B’s long-term key \\( K_2 \\). With \\( K_2 \\), the attacker can:\n- **Forge Messages for B**: The attacker can create a forged message \\( E_{K_2}(A, K_{\\text{fake}}, N_{\\text{fake}}) \\) (encrypting a fake session key \\( K_{\\text{fake}} \\) and nonce \\( N_{\\text{fake}} \\) with \\( K_2 \\)) and send it to B.\n- **B’s Acceptance**: B decrypts the forged message using \\( K_2 \\), obtaining \\( (A, K_{\\text{fake}}, N_{\\text{fake}}) \\). B interprets this as a legitimate message from S (since \\( K_2 \\) is B-S shared key), leading B to believe that A initiated a session with \\( K_{\\text{fake}} \\). \n\n### Impersonation via Compromised Key\nB cannot distinguish between the legitimate \\( E_{K_2}(A, K_C, N_A) \\) (forwarded by A) and the forged \\( E_{K_2}(A, K_{\\text{fake}}, N_{\\text{fake}}) \\) (sent by the attacker). B accepts the forged message as if it originated from A (via S), even though A had no role in generating it. This violates the KCI resistance, as the compromised \\( K_2 \\) allows the attacker to impersonate A to B.\n\n### Conclusion\nThe Otway-Rees protocol does not provide resistance to Key-Compromise Impersonation. Compromising a recipient’s long-term key (e.g., \\( K_2 \\) for B) enables the attacker to forge messages that the recipient accepts as originating from another honest peer (A).\n\n**Answer:** The protocol is not secure against KCI."
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The Otway-Rees protocol as described is vulnerable to identity mis-binding attacks. Here's why:
+
+Consider an adversary (Ad) intercepting the step1 message from A to B and modifying it to alter the intended peer identity. Suppose:
+
+1. **Step 1 (Original)**: A sends to B: \( M1 = i \ ||\ A \ ||\ B \ ||\ senc\{n1 \ .\ i \ .\ A \ .\ B\}K1 \).  
+   Ad intercepts \( M1 \) and modifies the plaintext B to be a fake identity \( B' \), creating \( M1' = i \ ||\ A \ ||\ B' \ ||\ senc\{n1 \ .\ i \ .\ A \ .\ B\}K1 \). (Note: The encrypted part still contains the original B.)  
+
+2. **Step 2**: B (honest) receives \( M1' \), generates \( n2_B \), and sends to S: \( M2' = i \ ||\ A \ ||\ B' \ ||\ senc\{n1 \ .\ i \ .\ A \ .\ B\}K1 \ ||\ senc\{n2_B \ .\ i \ .\ A \ .\ B'\}K2 \).  
+
+3. **Step 3 (S Processing)**: S decrypts \( senc\{...\}K1 \) with K1, obtaining \( n1 \ .\ i \ .\ A \ .\ B \). S checks the plaintext i, A, B' against the decrypted i, A, B. Since B' ≠ B, S should reject \( M2' \). However, if S does not validate the decrypted B against the plaintext B' (a critical missing check in the protocol specification), S proceeds. S then decrypts \( senc\{n2_B \ .\ i \ .\ A \ .\ B'\}K2 \) with K2, obtaining \( n2_B \ .\ i \ .\ A \ .\ B' \). Assuming S also fails to validate the decrypted B' against the step1's decrypted B (another missing check), S generates KC and sends back: \( M3' = i \ ||\ senc\{n1 \ .\ KC\}K1 \ ||\ senc\{n2_B \ .\ KC\}K2 \).  
+
+4. **Step 3 (B Receives)**: B decrypts \( senc\{n2_B \ .\ KC\}K2 \) with K2, obtaining \( n2_B \ .\ KC \). B checks \( n2_B \) matches and accepts KC, but incorrectly associates it with \( B' \) (the fake identity from \( M1' \)) instead of the original B.  
+
+5. **Step 4**: B sends to A: \( M4' = i \ ||\ senc\{n1 \ .\ KC\}K1 \).  
+
+6. **Step 4 (A Receives)**: A decrypts \( senc\{n1 \ .\ KC\}K1 \) with K1, obtaining \( n1 \ .\ KC \). A checks \( n1 \) matches and accepts KC, associating it with B (the intended peer).  
+
+In this scenario, honest party A associates KC with B, while honest party B (due to Ad's modification of M1') associates the same KC with the fake identity \( B' \). This violates the identity binding requirement, as B is mistaken about its peer. The protocol lacks explicit checks in S to validate the decrypted identities (A and B) against the plaintext identities forwarded by B, enabling Ad to forge the peer identity B' and mislead B.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol lacks mechanisms to track nonces (n1, n2, i) for freshness. An adversary can intercept a message from step 1 (e.g., i . A . B . senc{ n1 . i . A . B }K1) and replay it later. Since B does not check if i or n1 has been used before, it will accept the replayed message as valid, leading to reprocessing and potential session reuse. This violates the requirement that each message is accepted at most once by a recipient.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+Reuse of nonces and ephemeral keys (due to RNG failures) by an honest party in two distinct initiator sessions, combined with the server reusing its own nonces and ephemeral keys, results in identical shared secrets and KDF inputs, leading to the same traffic key. These sessions are distinct as they involve separate initiations and session states tracked by both parties.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning:
+The protocol ensures that any two sessions with the same final transcript must involve the same agents (A, B, S), use the same nonces (i, n1, n2), and derive the same session key KC. The transcript includes messages with specific senders, receivers, and content. For transcripts to be identical, the messages (including encrypted parts) and their directions must match. This requires i, n1, n2, A, and B to be identical, leading to the same decryption of encrypted components by S, which in turn ensures KC is uniquely determined. Thus, same transcripts imply same peer identities, roles, state, and session keys.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Static identities A and B are sent in the clear in step 1 (message: i . A . B . senc{...}K1) and step 2 (message includes i . A . B . ...), allowing an adversary to directly infer their participation without knowing any private keys.

@@ -1,0 +1,97 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol ISO_twopass_CCF:
+
+Declarations:
+    mac/2;
+
+Types:
+    Agent A,B;
+    Number NB;
+    Data    Text2,tagISOTCCF1;
+    Symmetric_key skAB;
+    Function f;
+
+Knowledge:
+    A: A, B, skAB;
+    B: B, A, skAB;
+
+Public:
+    A,B;
+Private:
+    skAB;
+Actions:
+    [m1] B -> A (NB) : tagISOTCCF1 . NB;
+    [m2] A -> B      : mac{ NB. B. Text2}skAB . NB . B . Text2;
+
+Goals:
+A *-> B: Text2
+
+ChannelKeys:
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both honest parties share the same pre-shared key skAB and the responder B sends NB in clear, which A echoes inside the MAC and again in clear in m2. If the handshake completes without message modification, B verifies mac{NB.B.Text2}skAB using skAB and the received NB,B,Text2, so A and B necessarily use the same symmetric key skAB on both sides for this transport data (Text2).
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+Transport message: `Text2` (type `Data`).
+Traffic key: `skAB` (used in `mac{ NB. B. Text2 }skAB`).
+
+In message [m2], `Text2` is sent in clear as part of `NB . B . Text2` alongside the MAC. Since the Dolev–Yao adversary controls the network, they can read `Text2` directly from the unprotected portion of the message whenever `m2` is sent, even if they do not know `skAB`. Hence transport-secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+Adversary obtains the long-term symmetric key skAB after sessions complete. Since Text2 is sent under mac{NB.B.Text2}skAB concatenated with NB, B, Text2 in the clear, the session data Text2 is never encrypted—only authenticated. Therefore, even without learning skAB, the adversary already sees Text2 in the clear; learning skAB later only strengthens this. The protocol does not protect past session data against later key compromise, so Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+no  
+
+The protocol does not authenticate B to A in the first pass: A just receives `tagISOTCCF1 . NB` without any MAC or key-based proof that it came from B, so an active adversary can supply its own `NB` and impersonate B in the handshake.  
+
+Because an attacker can impersonate B in the handshake while sharing `skAB`, later MACed messages `mac{ NB. B. Text2 }skAB` accepted by A as “from B” may actually be from the adversary, violating the requirement that B must have intentionally sent them.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+The protocol is not KCI-secure: if the adversary compromises the shared key `skAB` of recipient B, they can generate `mac{NB.B.Text2}skAB` on any chosen `Text2` and send message [m2] to B after seeing (or even forging) `NB`. B will accept `Text2` as coming from honest A, so the attacker can impersonate A to the compromised recipient B.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is vulnerable: A’s MAC only authenticates `{NB, B, Text2}` under the pre‑shared key `skAB`. Identities are not bound symmetrically: B’s identity is in the MAC, but A’s identity (and role) is not. An active attacker C, who also shares a key `skCB` with B, can replay/relay B’s challenge `NB` to A and then forward A’s response to B in a separate B–C session. B will accept the MAC as coming from C (because the protocol never authenticates the initiator’s identity inside the MAC), while A believes the same traffic key and data are associated with B. Thus A associates the session with peer B, B associates it with peer C, and they end up with the “same” traffic key use but different peer identities, showing a classic unknown key‑share / identity mis‑binding vulnerability.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The same nonce NB from B is reused directly in A’s response without any session distinction or freshness check. An attacker can record a valid [m2] and later replay it to B with the same NB; the protocol has no mechanism (e.g., unique session identifiers, timestamps, or stateful nonce tracking) to prevent B from accepting that replayed message as valid again.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+Responder B can run multiple distinct sessions that share the same “traffic key” basis and handshake transcript: B’s first message [m1] is fully determined by its local choice of NB and the fixed tag tagISOTCCF1, and A’s response [m2] is a deterministic MAC under the fixed long-term key skAB over (NB,B,Text2). There is no additional session identifier or fresh key derivation; the only “session parameters” are NB and the long-term skAB. If B accidentally reuses the same NB twice (e.g., due to bad RNG or reboot), it will produce the identical [m1] in two logically distinct sessions; A’s [m2] will also be bitwise identical in both runs, so the handshake transcripts coincide and the resulting traffic protection is under the same long-term key skAB. Thus, two distinct responder sessions can end up with the same effective traffic key state and handshake transcript, violating Session Uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+Different sessions can share the same final transcript `(tagISOTCCF1 . NB , mac{NB.B.Text2}skAB . NB . B . Text2)` while having different peer identities or roles, because the identity of A is never bound into the transcript or authenticated. The adversary can replay B’s first message to another agent A′ and forward A’s response back to B, so A and B have the same transcript but disagree on the peer identity (B thinks it is talking to A, while A′ may be the actual agent responding).
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The static identity B is sent in clear in message 2 (`... NB . B . Text2`), so an adversary observing a single session can directly see which long‑term party B is involved, violating Identity Hiding.

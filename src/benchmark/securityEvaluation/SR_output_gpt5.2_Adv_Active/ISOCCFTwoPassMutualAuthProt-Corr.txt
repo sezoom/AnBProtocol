@@ -1,0 +1,88 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol ISO_twopass_mutual_CCF_CORRECTED:
+
+Declarations:
+    mac/2;
+
+Types:
+    Agent A,B;
+    Number NA,NB,Text1,Text3,tag,tagISOTMCCF1,tagISOTMCCF2;
+    Symmetric_key skAB;
+    Function mac;
+
+Knowledge:
+    A: A, B,skAB;
+    B: B, A,skAB;
+
+Public:
+    A,B;
+Private:
+    skAB;
+Actions:
+    [m1] A -> B (NA) : mac{tagISOTMCCF1. NA. B. Text1. tag}skAB . NA . B . Text1;
+    [m2] B -> A (NB) : mac{tagISOTMCCF2. NB. A. Text3}skAB . NB . A . Text3;
+
+Goals:
+    B ->* A : Text1;
+    A ->* B : Text3;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both parties share the same pre-shared symmetric key `skAB` and all MAC computations in both messages are keyed with `skAB`. If no message modification occurs and both are honest, each verifies the received MAC using the same `skAB`, so the resulting “transport data key” (here, the pre-shared key used for protection) is identical on both sides.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The transport messages are `Text1` in `[m1]` and `Text3` in `[m2]`. The only candidate “traffic key” is the symmetric key `skAB` used inside `mac{…}skAB`. However, the messages sent on the network are `mac{…}skAB . NA . B . Text1` and `mac{…}skAB . NB . A . Text3`, i.e., `Text1` and `Text3` are transmitted in clear and are not encrypted under any unknown key. Therefore, even if the attacker does not know `skAB` initially, they can read `Text1` and `Text3` directly, so Transport-Secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The only secret used to authenticate and protect the application data is the long‑term pre‑shared symmetric key `skAB`: both messages use `mac{…}skAB`, and there is no ephemeral Diffie–Hellman or other fresh session key derived and then erased. Under the stated model, after the session ends the adversary learns `skAB`; with that key they can recompute/verify the MAC inputs and thereby recover the transmitted cleartexts (`Text1` in m1 and `Text3` in m2) from recorded traffic. Hence previously recorded application data is not protected after long‑term key compromise, so Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+B’s reply `[m2]` authenticates only `NB.A.Text3` under `skAB`; it does **not** bind `NA` (from `[m1]`) or any transcript/role identifiers to the response. An active Dolev–Yao adversary can replay an old valid `[m2]` from `B` to `A` in a different run, causing honest `A` to complete/accept “talking to B” and accept `Text3` without `B` participating in that specific handshake/channel instance (unknown key-share / replay across runs).
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises **skAB** (the long‑term symmetric key used to authenticate messages **to B**), they can compute valid MACs for `[m1]` and send `mac{tagISOTMCCF1.NA.B.Text1.tag}skAB . NA . B . Text1` to **B** while claiming to be **A**. Since authentication at **B** relies solely on the MAC under `skAB` (no additional secret unique to A), **B** will accept `Text1` as if it came from **A**. This is exactly a KCI-style impersonation of an honest peer to the compromised recipient.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+B’s acceptance of `[m1]` is not bound to any freshness from B (there is no challenge from B included in the MAC). An attacker can record a valid `[m1]` from A and later replay the exact same message to B; the MAC still verifies under `skAB`, so B will accept it again unless B keeps state of all previously seen `NA` values (not modeled/enforced by the protocol).
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+A and B use the same long‑term symmetric key `skAB` as the (only) traffic key; there is no key derivation from fresh session parameters. Therefore any two distinct honest sessions between A and B necessarily end with the same traffic key `skAB`, violating “at most one honest initiator/responder session per traffic key.” Moreover, if the initiator reuses `NA` (allowed by the model unless freshness is enforced), two distinct initiator sessions produce the same first flight and thus the same handshake transcript, enabling session merging/duplication.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The MACs do not bind the *peer identity/role view* consistently across both directions: in message 2 the MAC covers `NB.A.Text3` but omits `B` (the responder’s identity). Under the Dolev–Yao adversary who can initiate/relay sessions, this enables an unknown-key-share style mismatch where two sessions can end up with the same final transcript/keys while A’s view of the peer can differ (the responder identity is not cryptographically authenticated in m2), so channel binding is not guaranteed.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The static identities A and B are sent in the clear in both messages (`... NA . B . Text1` in m1 and `... NB . A . Text3` in m2), and they also appear inside the MAC input (`mac{... NA. B ...}skAB` / `mac{... NB. A ...}skAB`). An eavesdropper observing a single session can directly read which long-term identities are participating, so Identity Hiding is not satisfied.

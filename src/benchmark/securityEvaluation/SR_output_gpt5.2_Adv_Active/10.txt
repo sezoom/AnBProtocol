@@ -1,0 +1,94 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol ten:
+
+Declarations:
+    aenc/2;
+    senc/2;
+    h/1;
+
+Types:
+    Agent A,B;
+    Symmetric_key Kf;
+    Data M;
+    Function h;
+    Mapping pk,sk;
+
+Knowledge:
+    A : A,B, sk(A), pk(A),pk(B), M;
+    B : B,A, sk(B), pk(B), pk(A);
+
+Public:
+    A,B,pk(A), pk(B);
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [msg1] A -> B (Kf) : A . pk(A) . Kf . aenc{ Kf }sk(A);
+    [msg2] B -> A      : B . pk(B) . h(Kf);
+    [msg3] A -> B      : aenc{ senc{ M }Kf . A . B }pk(B);
+
+Goals:
+    B ->* A : Kf;
+
+ChannelKeys:
+    K(A,B): Kf;
+    K(B,A): Kf;
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both sides derive the transport key as the same value `Kf`: the initiator explicitly sends `Kf` in msg1 and proves it is bound to A via `aenc{Kf}sk(A)` (a signature). The responder uses exactly that `Kf` (confirmed by returning `h(Kf)` in msg2), and then successfully decrypts msg3 using `Kf`. With honest parties and no message modification, the `Kf` used by A and B must coincide.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+Kf is the traffic key (ChannelKeys K(A,B)=Kf and K(B,A)=Kf). The transport message of type Data/private is **M** in [msg3] (inside `senc{M}Kf`). Transport-Secrecy does not hold because [msg1] sends **Kf in clear** (`... . Kf . ...`) over the channel, so the active attacker learns Kf from the transcript; then they can decrypt `aenc{ senc{M}Kf . A . B }pk(B)` using pk(B) (public) and then decrypt `senc{M}Kf` to recover **M**, despite not initially knowing Kf.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+After the session, the adversary learns the static private keys, including **sk(B)**. Message 3 is encrypted under **pk(B)**: `aenc{ senc{M}Kf . A . B }pk(B)`. With **sk(B)** the adversary can decrypt this past ciphertext to obtain `senc{M}Kf`, and since **Kf** was sent in clear in message 1 (`... . Kf . ...`), the adversary can also recover **Kf** from recorded traffic and then decrypt `senc{M}Kf` to get **M**. Thus past application data is recoverable after compromise, so forward secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+B never authenticates that the initiator is actually A: in msg1 the “signature” `aenc{Kf}sk(A)` is not verifiable with `pk(A)` under Dolev–Yao (it’s just encryption with a secret key), so an attacker can start a session with B using any `Kf` while claiming identity fields `A.pk(A)`. B then replies with `h(Kf)` and accepts `Kf` without proving A’s participation, so an honest B can complete believing it talked to A when A did not participate.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises **sk(B)**, they can impersonate **A to B**: choose any session key \(K_f\), send \([msg1]\) with \(aenc\{K_f\}_{sk(A)}\) replaced by \(aenc\{K_f\}_{sk(B)}\) (since they can “sign” using \(sk(B)\)). Because \([msg1]\) carries **pk(A)** in the clear but does not bind the signature to \(pk(A)\) (the signature is only on \(K_f\)), **B** can accept \(K_f\) as coming from **A**. Then the attacker can send \([msg3]\) encrypted under **pk(B)** (which they can decrypt using \(sk(B)\)) and protected under the attacker-chosen \(K_f\), making **B** accept application messages as if from **A**.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+B accepts Kf as coming from peer A solely because msg1 contains “A” and a signature aenc{Kf}sk(A), but A never authenticates B in any key-confirming way (msg2 is only h(Kf) and is not bound to B or to pk(B)). An active attacker can obtain a valid signed token aenc{Kf}sk(A) for some Kf from A (e.g., by running a session with A while pretending to be anyone), then replay/forward msg1 to an honest B as if initiating from A. B completes and associates Kf with A, while A’s completed session (with the attacker) associates the same Kf with the attacker’s chosen peer identity (≠ B). This yields an unknown key-share / identity mis-binding.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+B’s reply `[msg2] B -> A : B . pk(B) . h(Kf)` contains no nonce, timestamp, or session identifier and is a deterministic function of `Kf`. An active attacker can record a valid `[msg2]` from an earlier run and later replay it to A; A has no way to distinguish the replay from a fresh response and will accept it again for the (reused/continued) session, violating “accepted at most once.”
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+Kf is sent in clear in msg1 (“A.pk(A).Kf.…”) and is not required to be fresh/unique per session, so an active adversary can replay msg1 to B multiple times. B will create multiple distinct responder sessions (different local session instances / transcripts) that all use the same traffic key Kf and proceed with msg2 based on h(Kf). Thus there can be more than one honest responder session for the same traffic key, violating Session Uniqueness (session duplication via replay).
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+An active adversary can forge msg1 by choosing a fresh Kf′ and sending `A.pk(A).Kf′.aenc{Kf′}sk(A)` to B (since `aenc{…}sk(A)` is public-key encryption under pk(A), not a signature, so B cannot verify it came from A). B then replies with `h(Kf′)` and both parties can end with the same transcript for these messages while having different peer-identity/views (A never participated; B believes it talked to A) and different derived keys/state, violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+[msg1] sends A and pk(A) in the clear; [msg2] sends B and pk(B) in the clear. Thus a passive observer of a single session can directly identify both participants’ static identities/long-term public keys from the transcript, so identity hiding fails.

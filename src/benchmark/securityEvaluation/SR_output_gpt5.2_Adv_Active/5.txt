@@ -1,0 +1,92 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol Five:
+
+Declarations:
+    h/1;
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number n;
+    Data m;
+    Function h;
+    Symmetric_key kAB; 
+
+Knowledge:
+    A : A, B, kAB;
+    B : A, B, kAB;
+Public:
+    A,B;
+Private:
+    kAB;
+
+Actions:
+    [p1] A -> B (n) : senc{ A . B . n . h(n) }kAB;
+    [p2] B -> A (m) : senc{ m }kAB;
+    [p3] A -> B     : senc{ h(m) }kAB;
+
+Goals:
+    B -> A : n;
+    A -> B : m;
+    n secret between A,B;
+    m secret between A,B;
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both parties share the same symmetric pre-shared key \(k_{AB}\) (kept private) and every handshake message is encrypted under \(k_{AB}\); without message modification, decryption succeeds on both sides using \(k_{AB}\), so the same transport/data key is used by initiator and responder.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+Because all transport messages carrying `n` (in `[p1]`) and `m` (in `[p2]`) are encrypted under the (private) symmetric traffic key `kAB`, and the attacker is assumed not to initially know `kAB`; under Dolev–Yao they cannot derive `n` or `m` from `senc{...}kAB` without the key. Replay/modify/inject does not reveal plaintext, and later key corruption is out of scope for the stated condition (“does not initially know the traffic key”).
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+After the session ends the adversary learns the pre-shared long-term symmetric key \(k_{AB}\). All application data messages \([p1]\), \([p2]\), and \([p3]\) are encrypted directly under \(k_{AB}\) and there is no ephemeral key agreement or per-session key derivation that remains unknown after compromise. Hence a recorded transcript can be decrypted after the fact (e.g., decrypt \([p2]\) with \(k_{AB}\) to recover \(m\), and similarly decrypt \([p1]\) to recover \(n\)), so forward secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+B’s “handshake completion” is not bound to the intended peer X: message [p1] is only symmetrically encrypted under kAB and contains no freshness/authentication from B, so an active adversary can replay an old valid [p1] to B and make B accept as if it is talking to A even though A did not participate in that run. This violates the requirement that if an honest initiator/peer completes, the claimed peer must have participated in that handshake.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises **B’s long‑term key** (here the shared symmetric key `kAB` used to authenticate to B), they can compute valid ciphertexts/MACs under `kAB` and send to B: e.g., forge `[p1]` as `senc{A.B.n.h(n)}kAB`. B will decrypt and accept it “as from A” because the only authenticator is possession of `kAB`, which the attacker now has. Thus B can be made to accept protocol/application messages as if sent by honest peer A (KCI breaks peer impersonation to the compromised recipient).
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+B can accept a replay of `[p1]` because it has no freshness check beyond seeing `n` inside the ciphertext; `h(n)` is redundant (computable from `n`) and does not bind to a session/nonce from B. An attacker can record `senc{A.B.n.h(n)}kAB` from a past run and later replay it to B, causing B to accept the same `n` again as if it were a new initiation, violating “accepted at most once”.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol uses a single long-term symmetric key \(k_{AB}\) as the only “traffic key”; there is no fresh session key derivation, no session identifier, and no per-session key separation. Hence any two distinct sessions between \(A\) and \(B\) (e.g., two different runs with different nonces \(n_1 \neq n_2\) and/or different application messages \(m_1 \neq m_2\)) necessarily “end with the same traffic key” \(k_{AB}\), violating the first Session Uniqueness condition (“for any given traffic key, at most one honest initiator/responder session”). This yields session merging: transcripts differ but the traffic key is identical across all sessions.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+If two sessions happen to have the same final transcript (same three ciphertexts), this does not force the parties to have the same peer/role view because the ciphertexts carry no session-unique binding beyond the shared key `kAB`. Under an active adversary, B can accept `[p1]` as coming from A (since only `kAB` authenticates it) and run the responder state, while A may never have run (the adversary can replay an old `[p1]` and later relay/replay corresponding `[p2]`/`[p3]` ciphertexts). Thus identical transcripts can correspond to different local views (peer/session state mismatch), violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+A and B are explicitly included in the first message payload (`senc{ A . B . n . h(n) }kAB). In a single observed session, an active attacker can try each candidate long‑term shared key `kXY` (for guessed identity pairs X,Y) to decrypt the ciphertext; successful decryption reveals the embedded identities A and B. Thus the session traffic can be linked to the participating static identities once any candidate key can be tested, so identity hiding is not ensured.

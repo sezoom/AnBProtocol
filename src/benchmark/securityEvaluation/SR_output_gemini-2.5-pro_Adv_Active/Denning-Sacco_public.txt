@@ -1,0 +1,97 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol DenningSaccoPub:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent 			A, B, S;
+    Number 			tA;
+    Symmetric_key 	kAB;
+    Mapping 		pk, sk;
+
+Knowledge:
+    A: A,B, S,pk(A),sk(A), pk(S),pk(B);
+    B: A,B, S,pk(B),sk(B), pk(S),pk(A);
+    S: S,A, B, pk(S),sk(S),pk(A), pk(B);
+
+Public:
+    A,B,S,pk(A), pk(B), pk(S);
+
+Private:
+    sk(A), sk(B), sk(S);
+
+Actions:
+    [m1] A -> S            	: A.B;
+    [m2] S -> A            	: aenc{A.pk(A)}sk(S).
+							  aenc{B.pk(B)}sk(S);
+    [m3] A -> B (kAB, tA)	: aenc{A.pk(A)}sk(S).
+							  aenc{B.pk(B)}sk(S).
+							  aenc{ aenc{kAB.tA}sk(A) }pk(B);
+
+Goals:
+    B ->* A : kAB;
+    kAB secret between A, B;
+
+ChannelKeys:
+    K(A,B): kAB;
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The initiator A generates the session key `kAB`, signs it with its private key `sk(A)`, and then encrypts the signed message with the responder B's public key `pk(B)`. Since the message is encrypted with `pk(B)`, only the honest responder B (who possesses `sk(B)`) can decrypt it. Upon decryption and successful signature verification, B obtains the exact key `kAB` that A sent. Therefore, both parties will use the same key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+<justification>The protocol lacks forward secrecy. An attacker can record the third message, which contains the session key `kAB` encrypted with B's public key `pk(B)`. According to the adversary model, the attacker can "Corrupt keys after the fact". If the attacker later compromises B and learns its private key `sk(B)`, they can use it to decrypt the previously recorded message and recover the session key `kAB`.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+<justification>After the session, the adversary can use the compromised long-term private key `sk(B)` to decrypt the third part of message `m3`, `aenc{ aenc{kAB.tA}sk(A) }pk(B)`, to obtain `aenc{kAB.tA}sk(A)`. Then, using the public key `pk(A)`, the adversary can recover the session key `kAB`, thus breaking forward secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The protocol fails to provide mutual authentication. Firstly, the initiator A never receives any message from the responder B, so A has no assurance that B is present or has received the session key. Secondly, the protocol is vulnerable to a replay attack. An adversary can record message 3 from a previous session and replay it to B. B will accept the old key `kAB` as fresh, believing it is establishing a new session with A, even though A is not participating in the current run.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: yes
+Reasoning: (not provided)
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable because the signed part of message 3, `aenc{kAB.tA}sk(A)`, does not include the identity of the intended recipient, B. This allows for an identity mis-binding (or Unknown Key-Share) attack. An adversary, I, can start a session with A (pretending to be I), causing A to generate a key `k` and a signature `sig = aenc{k.tA}sk(A)` intended for I. The adversary can intercept this signature, then initiate a new session with B (pretending to be A) and replay the same signature `sig` by encrypting it with B's public key. B will successfully verify the signature from A and accept the key `k`, believing it is for a session with A, while A believes it shares the key `k` with the adversary I.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>An adversary can capture message [m3] and replay it to B. B will accept this replayed message as long as the timestamp `tA` is within its acceptable window for freshness. This allows the adversary to make B accept an old session key, `kAB`, for a new session, thus violating replay resistance. The protocol lacks a challenge-response mechanism (like a nonce from B) to ensure the freshness of the message for a specific session.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a replay attack. An adversary can intercept message 3 from an honest initiator A and replay it multiple times to the responder B. Since message 3 contains no nonce or fresh contribution from B, B has no way to detect the replay. This causes B to establish multiple, distinct responder sessions that all share the same traffic key and the same handshake transcript.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+An adversary can perform a replay attack. The adversary intercepts message 3, `aenc{A.pk(A)}sk(S).aenc{B.pk(B)}sk(S).aenc{ aenc{kAB.tA}sk(A) }pk(B)`, from a past session between A and B. The adversary can then replay this message to B at a later time. B will decrypt the message, verify the signatures, and accept the old key `kAB` as a new session key for a session with A. B's session transcript (the received message 3) is identical to the one from the original, honest session. However, the peer is now the adversary, not A. Therefore, two sessions can have the same transcript from B's perspective but involve different peers (A vs. the adversary), violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+<justification>In message `m1`, the identities of the initiator `A` and the responder `B` are sent in the clear. An adversary can simply observe this message to learn who is participating in the session.

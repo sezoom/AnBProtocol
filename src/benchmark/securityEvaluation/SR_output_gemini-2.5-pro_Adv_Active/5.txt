@@ -1,0 +1,91 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 4
+Goals violated (no)    : 6
+Success rate           : 40.0% yes / 60.0% no
+========================================
+
+Protocol Five:
+
+Declarations:
+    h/1;
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number n;
+    Data m;
+    Function h;
+    Symmetric_key kAB; 
+
+Knowledge:
+    A : A, B, kAB;
+    B : A, B, kAB;
+Public:
+    A,B;
+Private:
+    kAB;
+
+Actions:
+    [p1] A -> B (n) : senc{ A . B . n . h(n) }kAB;
+    [p2] B -> A (m) : senc{ m }kAB;
+    [p3] A -> B     : senc{ h(m) }kAB;
+
+Goals:
+    B -> A : n;
+    A -> B : m;
+    n secret between A,B;
+    m secret between A,B;
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol exclusively uses the pre-shared symmetric key `kAB` for all encrypted messages. Both the initiator (A) and the responder (B) possess this key, ensuring they use the same key for communication.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The protocol uses the long-term symmetric key `kAB` directly as the traffic key to encrypt data. An adversary that records the encrypted messages (`senc{ m }kAB` and `senc{ A . B . n . h(n) }kAB`) and later compromises the key `kAB` can decrypt this past traffic, thus learning the secrets `m` and `n`. This violates the secrecy goals.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol relies solely on the long-term pre-shared key `kAB` for all encryption. After the session ends, the adversary learns `kAB`. With this key, the adversary can decrypt the previously recorded message `senc{ m }kAB` to recover the application data `m`.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a replay attack. An adversary can record the second message, `senc{ m }kAB`, from a previous session and replay it to A in a new session. A will accept this replayed message because it is not tied to the fresh nonce `n` sent in the first message. Consequently, A will incorrectly believe it has authenticated B for the new session, even though B did not participate.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+<justification>The attacker compromises B's long-term key, `kAB`. To impersonate A, the attacker can generate a nonce `n` and construct the first message `senc{ A . B . n . h(n) }kAB` using the compromised key. B will accept this message as legitimately coming from A. The attacker can then intercept B's response `senc{m}kAB`, decrypt it with the compromised key to learn `m`, and correctly forge the final message `senc{h(m)}kAB`. Thus, the attacker successfully impersonates A to the compromised B.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>An attacker can record the first message, `senc{ A . B . n . h(n) }kAB`, and replay it to B at a later time. The protocol lacks a mechanism for B to verify the freshness of the nonce `n` (e.g., by checking against a list of previously seen nonces). Therefore, B will accept the replayed message as a valid, new session initiation from A.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>The protocol uses the long-term pre-shared key `kAB` directly as the traffic key for all messages in all sessions between A and B. An honest party A can initiate two distinct sessions (differentiated by fresh nonces `n1` and `n2`) with B. Both of these distinct initiator sessions will use the exact same traffic key, `kAB`. This violates the Session Uniqueness requirement that for any given traffic key, there is at most one honest initiator session.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning:
+<justification>The protocol satisfies identity hiding. The identities of the participants, A and B, are only transmitted within the first message, which is encrypted with the pre-shared symmetric key kAB. An adversary observing the traffic without prior knowledge of kAB cannot decrypt this message to learn the identities. The key kAB itself is never transmitted, and the resulting ciphertexts do not leak any information about the specific key used or the identities it is associated with.

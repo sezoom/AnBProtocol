@@ -1,0 +1,87 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol ISO_onepass_CCF:
+
+Declarations:
+    mac/2;
+
+Types:
+    Agent A,B;
+    Number NA;
+    Data    Text1,Text2,tagISO_onepass_CCF1,tagISO_onepass_CCF2;
+    Function mac;
+    Symmetric_key skAB;
+
+Knowledge:
+    A: A, B, skAB;
+    B: B, A, skAB;
+
+Public:
+    A,B;
+Private:
+    skAB;
+Actions:
+    [m1] A -> B (NA) : tagISO_onepass_CCF1 . NA . B . Text2 .
+                  mac{tagISO_onepass_CCF2. NA. B. Text1}skAB . Text1;
+
+Goals:
+    B ->* A : NA. B . Text1;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol does not establish a new transport key. Correctness is based on the pre-shared key `skAB`. For the responder B to successfully verify the MAC created by the initiator A, both parties must possess and use the same pre-shared key `skAB`. Therefore, a successful handshake completion implies they use the same key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The data `Text1` is sent in the clear as part of the message from A to B. The attacker can intercept the message and read `Text1` directly. The MAC in the message provides integrity for `Text1` but does not encrypt it, thus failing to provide confidentiality.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol sends the application data, `Text1` and `Text2`, in plaintext. An adversary can record the message and read the application data directly from the captured traffic. The compromise of the long-term key `skAB` is not even necessary to break confidentiality. Since the adversary can always reconstruct the cleartext of the session's data, the protocol does not provide Forward Secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The protocol only provides one-way authentication from the initiator (A) to the responder (B). The initiator (A) receives no message from the responder (B) and therefore has no way to verify B's participation in the protocol.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+<justification>The protocol relies on a shared symmetric key, `skAB`, for authentication. In a Key Compromise Impersonation (KCI) attack, the adversary compromises the recipient `B` and learns `skAB`. Since this is the same key the sender `A` uses to authenticate, the adversary can now compute a valid MAC for any message of their choosing and send it to `B`. The compromised recipient `B` will accept this forged message as authentic from `A`, meaning the adversary has successfully impersonated `A` to `B`.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>The protocol relies on a nonce (NA) for freshness. However, the recipient B has no way to verify if the nonce is fresh or has been seen before. An attacker can record a valid message from A to B and replay it later. B will accept the replayed message because the MAC is still valid, and there is no mechanism (like a challenge-response or a timestamp) for B to check the timeliness of NA. B would need to maintain a state of all previously seen nonces to detect the replay, which is not specified or guaranteed by the protocol's actions.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a replay attack. An attacker can intercept the message from A to B and replay it. The responder B has no mechanism (like a nonce, timestamp, or challenge-response) to detect the replay and will accept the same valid message multiple times. This creates multiple distinct responder sessions for the same, single handshake transcript, which violates the session uniqueness property for the responder.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The recipient's identity `B` is sent in the clear in the first message.

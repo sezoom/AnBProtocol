@@ -1,0 +1,91 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol one:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number NA;
+    Data M;
+    Symmetric_key Ks;
+
+Knowledge:
+    A : A, B, Ks, M;
+    B : A, B, Ks;
+
+Public:
+    A,B;
+Private:
+    Ks, M;
+
+Actions:
+    [m1] A -> B (Na): Na;
+    [m2] B -> A     : senc{Na}Ks;
+    [m3] A -> B     : senc{M}Ks;
+
+Goals:
+    B -> A : NA;
+    M secret between A,B;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol uses a pre-shared symmetric key Ks known to both A and B. All encrypted messages (m2 and m3) are encrypted with Ks, and honest parties will decrypt using the same Ks. Without message modification, decryption succeeds, ensuring both use the same key Ks for transport data.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+The protocol uses a pre-shared symmetric key Ks known to honest A and B. Message m3 (senc{M}Ks) is the transport of private Data M encrypted with Ks. Since the adversary initially does not know Ks and cannot break ideal cryptography (as per limitations), they cannot decrypt m3 to learn M. Ks remains secret as it is not transmitted and encryption is ideal. Thus, Transport-Secrecy holds for M under honest endpoints and initial key secrecy.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The application data message M is encrypted using the static symmetric key Ks (m3: senc{M}Ks). According to the Forward Secrecy definition, after the session ends, if the adversary learns the static private key Ks, they can decrypt the recorded ciphertext senc{M}Ks using Ks (since the adversary can decrypt ciphertexts if they know the correct key). Thus, the adversary can reconstruct M, violating Forward Secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol fails to ensure mutual authentication. For B to authenticate A, B must verify that the initial nonce (Na) was sent by A. However, message m1 (Na) is sent plaintext, so an adversary can forge m1 (with any Na) and send it to B. B, upon receiving m1, encrypts Na with Ks and sends m2 to A. A decrypts m2, sees Na (matching its generated nonce), and completes the handshake believing it is talking to B. But B’s response (m2) was triggered by the adversary’s forged m1, not A’s actual message. Thus, condition 1 (honest initiator A completes handshake claiming to talk to B implies B participated) is violated because B’s participation does not confirm they interacted with A. Additionally, B cannot authenticate A as it has no mechanism to verify the sender of m1. Hence, mutual authentication is not satisfied.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Output not in expected format: "The protocol in question utilizes a shared symmetric key \\( K_s \\) between agents A and B. To assess its resistance to Key Compromise Impersonation (KCI) attacks, we analyze whether an attacker, upon compromising \\( K_s \\) (the private knowledge of a peer), can impersonate another honest peer to the compromised recipient.\n\n### Protocol Analysis:\n1. **Message Flow**: \n   - [m1] A sends a nonce \\( N_a \\) to B.\n   - [m2] B encrypts \\( N_a \\) with \\( K_s \\) and sends \\( \\text{senc}\\{N_a\\}K_s \\) back to A.\n   - [m3] A encrypts data \\( M \\) with \\( K_s \\) and sends \\( \\text{senc}\\{M\\}K_s \\) to B.\n\n2. **Authentication Gaps**:\n   - **Authentication of B to A**: After receiving m2, A decrypts it using \\( K_s \\) and verifies it matches \\( N_a \\). This confirms the responder has \\( K_s \\), but does not bind the response to B’s identity. Any party with \\( K_s \\) (including an attacker) can encrypt \\( N_a \\) and send m2, making A believe it is communicating with B.\n   - **Authentication of A to B**: B receives m1 (\\( N_a \\)) in plaintext, which provides no evidence of the sender’s identity. B later receives m3 (\\( \\text{senc}\\{M\\}K_s \\)), but decryption with \\( K_s \\) only confirms \\( M \\) is authentic (if \\( K_s \\) is secret), not that it was sent by A. B cannot distinguish m3 sent by A versus an attacker with \\( K_s \\).\n\n### KCI Vulnerability:\nIf \\( K_s \\) is compromised (attacker gains access to \\( K_s \\)):\n- **Impersonating A to B**: The attacker can intercept m1 (\\( N_a \\)) from A, encrypt \\( N_a \\) with \\( K_s \\) to forge m2, and send it to A. A proceeds to send m3 (\\( \\text{senc}\\{M\\}K_s \\)) to the attacker (believing it is B). The attacker can then decrypt m3 to obtain \\( M \\). Additionally, the attacker can directly send forged m3’ (\\( \\text{senc}\\{M'\\}K_s \\)) to B, which B will decrypt and accept as legitimate, even though it is not from A.\n- **Impersonating B to A**: The attacker can spoof m1 (sending a nonce \\( N_c \\)) to B, wait for B to encrypt \\( N_c \\) (m2), decrypt m2 (using \\( K_s \\)), and respond with m2 to A. A will validate the decrypted nonce and proceed, unaware that the initial m1 was forged. The attacker can then intercept or forge m3 to further manipulate the interaction.\n\n### Conclusion:\nThe protocol fails to bind sender identities to encrypted messages. With \\( K_s \\) compromised, an attacker can forge or intercept messages, leading the recipient (A or B) to accept them as originating from an honest peer. Thus, the protocol is **vulnerable to KCI attacks**.\n\n\\boxed{No}"
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol uses a pre-shared symmetric key Ks known to A and B but lacks explicit identity authentication. An adversary can intercept A's nonce (Na) sent to B, forward it to B, then intercept B's encrypted response (senc{Na}Ks) and forward it back to A. A decrypts and verifies Na, proceeding to send M encrypted with Ks. However, if the adversary later corrupts B's key to learn Ks, they could impersonate B in a new session. But more critically, the protocol does not bind Ks to the specific peer identities during session establishment. For example, if Ks is inadvertently shared with a third honest agent C (not declared but assuming existence), A might complete a session with B (associating Ks with X=B), while B could complete a session with C (associating Ks with Y=C), leading to X≠V (if V is B) or Y≠U (if U is A). Though C isn't explicitly declared, the model allows considering such scenarios where honest parties might associate the same key with different peers due to missing identity binding steps. Thus, the protocol is not resistant to identity mis-binding/UKS attacks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol does not include anti-replay mechanisms. Message m3 (senc{M}Ks) is encrypted with the long-term symmetric key Ks but lacks any session-specific nonce or identifier. An adversary can record m3 and replay it to B in a new session. Since B cannot distinguish the replayed m3 from a fresh one (as decryption using Ks will always yield M), B will accept the replayed message again, violating the resistance against replay requirement.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol uses a pre-shared symmetric key Ks for all sessions without deriving session-specific traffic keys. Since Ks is reused across sessions, multiple distinct honest initiator sessions (e.g., A initiating two separate sessions with B) will all use the same traffic key Ks, violating the first condition of Session Uniqueness. Additionally, even with fresh nonces NA, the traffic key remains Ks, leading to key duplication across sessions.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol does not satisfy Channel Binding. An adversary can act as B (using B's knowledge, including Ks) and engage in a session with A, producing the same transcript (message contents) as a legitimate A-B session. However, the peer identity in this adversarial session is the adversary (not B), leading to different session views (peer identities) despite identical transcripts. Thus, two sessions with the same transcript can have different peer identities, violating Channel Binding.
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning:
+The protocol's messages (Na, senc{Na}Ks, senc{M}Ks) do not include static identities (A, B) or static keys (Ks) in their content. Static identities are not sent in the clear, encrypted, or implicitly encoded in the messages. Static key Ks is not transmitted over the network. An adversary observing the traffic cannot infer the participating identities (A and B) from the message content, as no identity information is present. Thus, Identity Hiding is satisfied.

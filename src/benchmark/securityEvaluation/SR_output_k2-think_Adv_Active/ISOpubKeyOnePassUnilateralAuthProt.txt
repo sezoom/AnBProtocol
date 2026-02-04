@@ -1,0 +1,91 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol ISO_onepass_pk:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B;
+    Number NA;
+    Data    Text1,tagISO_onepass_pk1,tagISO_onepass_pk2;
+    Mapping pk,sk
+
+Knowledge:
+    A: A, B, pk(A), sk(A), pk(B);
+    B: B,A, pk(B),sk(B), pk(A);
+
+Public:
+    pk(A), pk(B);
+
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [m1] A -> B (NA) :
+        aenc{ tagISO_onepass_pk1 . A . pk(A) }sk(A) .
+        aenc{ tagISO_onepass_pk2 . NA . B . Text1 }sk(A);
+
+Goals:
+    B ->* A : Text1;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+The protocol ISO_onepass_pk does not define any transport data key in the ChannelKeys section. There is no explicit key derivation or exchange process described. Even if Text1 is considered a potential key, the protocol does not establish it as the transport data key. Thus, honest parties cannot use a shared transport data key as no key is defined.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The protocol ISO_onepass_pk involves A sending message m1 to B, which includes two encrypted terms using sk(A) (A's private key). The encrypted terms are structured as aenc{ ... }sk(A). Assuming aenc is public-key encryption, where encryption with a private key (sk(A)) requires the corresponding public key (pk(A)) for decryption. Since pk(A) is public and known to the attacker, even if the attacker does not initially know sk(A), they can decrypt the second part of m1 (containing Text1) using pk(A). This allows the attacker to extract Text1, a private Data term, violating Transport-Secrecy under the given conditions.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+Output not in expected format: "To determine if the ISO_onepass_pk protocol provides Forward Secrecy (FS), we analyze the protocol structure and the adversary's capabilities under the Dolev-Yao model.\n\n### Key Definitions and Requirements:\nForward Secrecy requires that even if an adversary later learns all static private keys (e.g., sk(A), sk(B)) and pre-shared keys, they cannot decrypt **past session application data** (e.g., Text1) intercepted during the session. This depends on whether confidentiality of the data relies on **ephemeral secrets** (discarded after the session) or **static secrets** (compromised later).\n\n### Protocol Analysis:\nThe protocol specifies:\n1. **No ephemeral key exchange**: Ephemeral (temporary) keys are not used to derive session keys. All encryption uses long-term (static) asymmetric keys.\n2. **Encryption with long-term keys**: The message containing Text1 is encrypted via asymmetric encryption using A's private key (sk(A)). However, asymmetric encryption typically uses the receiver’s public key for confidentiality. Assuming the intended meaning is that encryption uses static keys (e.g., B’s public key pk(B)), the critical point is that encryption does not involve ephemeral secrets.\n3. **Session keys deleted post-session**: If session keys exist, they are discarded. But without ephemeral key exchange, any session key (if used) would derive from static keys (sk(A), sk(B), etc.), not ephemeral secrets.\n\n### Adversary Capabilities:\nThe adversary can intercept all messages, control the network, and later learn all static private keys (sk(A), sk(B)) and pre-shared keys. \n\n### Critical Observation:\nConfidentiality of Text1 depends on the encryption key used. Since no ephemeral key exchange is employed, encryption relies on static keys (e.g., B’s public key pk(B), with decryption requiring B’s private key sk(B)). Even if session keys are explicitly deleted, they are derived from static keys. Once the adversary learns sk(B) (or sk(A), depending on the exact encryption key), they can:\n- If Text1 is encrypted with B’s public key (pk(B)), decrypt it using sk(B) (now known).\n- If session keys are derived from static keys (e.g., sk(A) or sk(B)), re-derive these keys using the compromised static secrets and decrypt Text1.\n\nIn either case, the adversary can reconstruct Text1 after learning the static private keys, violating FS.\n\n### Conclusion:\nThe protocol lacks ephemeral key exchange, and encryption relies on static long-term keys. Session keys (if any) are derived from static material and can be re-constructed post-compromise. Thus, Forward Secrecy does not hold.\n\n**Answer:** No, Forward Secrecy does not hold."
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol ISO_onepass_pk is a one-pass protocol where only A sends a message to B (m1) and there is no message from B to A. Mutual authentication requires both parties to confirm each other's participation. Since A does not receive any response from B, it cannot verify that B actually participated in the handshake. An adversary could intercept or block the message m1, leading A to incorrectly believe the handshake with B is completed while B never received or processed the message. Additionally, there is no mechanism for B to authenticate messages to A (as no response is defined), so A cannot ensure that a plaintext message claiming to be from B was intentionally sent by B. Thus, the mutual authentication conditions are not satisfied.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: yes
+Reasoning:
+Output not in expected format: 'To determine if the ISO_onepass_pk protocol is secure against Key Compromise Impersonation (KCI), we analyze the protocol under the given Dolev-Yao adversary model, where the attacker compromises the recipient B’s long-term private key (skB) but not other honest parties’ keys (including A’s private key, skA).\n\n### Protocol Overview:\nISO_onepass_pk involves a single message sent from A to B. The message is described as a "signed encrypted message" containing:  \n- NA (nonce),  \n- A (identity of sender),  \n- pk(A) (A’s public key),  \n- B (identity of recipient),  \n- Text1 (payload).  \n\nAssuming the message structure is **Encrypt with B’s public key (pkB) the result of signing with A’s private key (skA) the content (NA, A, pk(A), B, Text1)**, the message is formalized as:  \n\\[ \\text{Enc}_{\\text{pkB}}\\left(\\text{Sign}_{\\text{skA}}\\left(\\text{NA}, A, \\text{pk(A)}, B, \\text{Text1}\\right)\\right) \\]  \n\n### Recipient B’s Verification Steps:\nWhen B receives the message, it performs the following checks to accept Text1 as sent by A:  \n1. **Decrypt the message** using its private key (skB) to recover the signed content:  \n   \\[ \\text{Sign}_{\\text{skA}}\\left(\\text{NA}, A, \\text{pk(A)}, B, \\text{Text1}\\right) \\]  \n2. **Verify the signature** using A’s public key (pk(A)) extracted from the decrypted content. This ensures the content was signed by A (since only A knows skA).  \n3. **Validate the sender identity**: Confirm that the claimed sender (A) matches the identity associated with pk(A) (e.g., via a trusted directory or certificate).  \n\n### Adversary’s Capabilities and KCI Attack Potential:\nThe attacker (C) has B’s private key (skB) but lacks A’s private key (skA). To impersonate A to B (KCI), C must forge a message that B accepts as originating from A.  \n\n- **Decrypting existing messages**: C can decrypt messages sent to B using skB, but modifying the decrypted content (e.g., altering Text1) requires re-signing with skA, which C cannot do.  \n- **Generating new forged messages**: To create a new message claiming to be from A, C would need to generate a valid signature over the forged content using skA. Since skA is uncompromised, C cannot forge this signature. Even if C encrypts a forged message with pkB (using B’s public key, which is public), the signature verification step using A’s pk(A) will fail because C cannot produce a valid signature under skA.  \n\n### Conclusion:\nISO_onepass_pk relies on A’s digital signature (using skA) to authenticate the sender. Compromising B’s private key (skB) allows the attacker to decrypt messages but not to forge A’s signature. Without skA, the attacker cannot generate a valid signature for any forged content, preventing impersonation of A to B.  \n\nThus, **ISO_onepass_pk is secure against KCI**.  \n\n\\boxed{Yes}'
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol ISO_onepass_pk does not properly bind the derived key (assumed to be the nonce NA) to the peer identity for mutual authentication. The message from A to B is encrypted with A's private key sk(A), allowing B to decrypt using A's public key pk(A). However, this encryption does not ensure that the receiver (B) is authenticated to A. An adversary can intercept the message, extract NA, and replay it in a modified context. For example, if the adversary E captures A's message to B (containing NA=123), E can send the same message to another honest party C. C decrypts using pk(A), learns the sender is A (from C1), and extracts NA=123. If C does not verify the intended receiver (B) in C2, it may associate NA=123 with A. Meanwhile, B associates NA=123 with A correctly. But if E alters the receiver field in C2 (changing B to C) and re-encrypts (though E cannot re-encrypt without sk(A)), but even without modification, if the protocol does not require the receiver to check their own identity in the decrypted message, C might mistakenly associate NA=123 with A without verifying, but more critically, there’s no mutual authentication. A cannot confirm that the Text1 it receives came from B, enabling E to replay Text1 and make A believe it shares a key with B when it’s actually E. This leads to identity mis-binding as A’s key association (with B) is incorrect, while B correctly associates the key with A. Thus, the protocol is vulnerable to UKS attacks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol ISO_onepass_pk does not include any mechanism to prevent replay attacks. The message sent by A to B (m1) contains a Number NA, but there is no indication that B tracks or checks the freshness of NA (e.g., storing previously seen NA values). An adversary can intercept the original message, which includes NA, and replay it later. Since B lacks state to detect duplicate NA values, it will process the replayed message again, leading to B accepting the message and potentially re-sending Text1 to A. Thus, the protocol fails to ensure that each message is accepted at most once by the recipient.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol allows honest initiator sessions to reuse the nonce NA and send the same Text1, resulting in identical handshake transcripts. Since NA is not specified as a fresh nonce, two distinct sessions initiated by A with the same NA and Text1 would have the same transcript, violating the session uniqueness condition that each transcript corresponds to at most one honest session.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning:
+The protocol ISO_onepass_pk uses asymmetric signatures (via aenc with sk(A)) to bind the sender's identity (A) and the receiver's identity (B) within the encrypted message content. The first signed component includes A's identity and public key, ensuring that any valid signature must originate from A (due to the ideal cryptography limitation). The second signed component explicitly includes B's identity, so B can verify that the message is intended for them. Since the transcript (sequence and content of messages) uniquely identifies A and B through their signed identities and public keys, two sessions with the same transcript must involve the same parties (A and B) with the same roles (A as sender, B as receiver). No session keys are derived, so the traffic key condition is trivially satisfied. Thus, Channel Binding holds.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Static identities are sent in the clear, allowing passive attackers to observe and identify the parties involved.

@@ -1,0 +1,95 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol Eight:
+
+Declarations:
+    aenc/2;
+    h/1;
+
+Types:
+    Agent A,B;
+    Number N;
+    Data M;
+    Function h;
+    Mapping pk
+
+Knowledge:
+    A : A, sk(A), pk(A), pk(B), B;
+    B : B, sk(B), pk(B), pk(A), A;
+
+Public:
+    A,B,pk(A), pk(B);
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [step1] A -> B (M) : aenc{ M }sk(A);
+    [step2] B -> A (N) : pk(B) . B . aenc{ N }sk(B);
+    [step3] A -> B     : aenc{ pk(A) . N }pk(B);
+    [step4] B -> A     : h(M . B . N);
+
+Goals:
+ B ->* A : A . M;
+ A ->* B : B . N;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+Step1 uses `aenc{M}sk(A)` and step2 uses `aenc{N}sk(B)`, i.e., “encryption” under secret signing keys, which the peer does not know, so an honest responder/initiator cannot decrypt to obtain the same `M`/`N`. Also step4’s `h(M.B.N)` cannot be checked/derived by A without knowing B’s `N`. Hence the handshake cannot establish a shared transport key (no shared key derivation/confirmation), so correctness is not guaranteed.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+Message(s): step1 sends transport message `M` (type Data) as `aenc{M}sk(A)`; step2 sends `N` (type Number) inside `aenc{N}sk(B)` and also exposes `pk(B).B` in clear; step3 sends `pk(A).N` as `aenc{pk(A).N}pk(B)`. The only plausible “traffic keys” used are `sk(A)`, `sk(B)`, and `pk(B)`.
+
+Transport-Secrecy fails because `aenc{·}sk(A)` and `aenc{·}sk(B)` use secret keys as encryption keys, but the corresponding decryption keys are not modeled as unavailable to the attacker (no inverse-key relation is declared). Under the standard symbolic assumption for asymmetric encryption, ciphertexts encrypted under a secret key are decryptable using the corresponding public key, and `pk(A)`/`pk(B)` are public. Hence an active attacker can decrypt `aenc{M}sk(A)` using `pk(A)` and learn `M` even without initially knowing any “traffic key” like `sk(A)`.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+Because the session’s application data includes **M**, which is sent in step1 as `aenc{M}sk(A)`. Under the given symbolic model, learning `sk(A)` after the session lets the adversary decrypt any recorded `aenc{…}sk(A)` ciphertexts, directly recovering **M**. Hence past application data can be reconstructed after post-session corruption, so Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+B can be impersonated to A: step2 is unauthenticated because `pk(B) . B . aenc{N}sk(B)` contains no binding between `B` and `aenc{N}sk(B)`, so an attacker can send `pk(B) . B . aenc{N'}sk(attacker)` and A has no way to detect this. A then encrypts `pk(A).N'` under `pk(B)` in step3; the attacker forwards it to B, who replies with `h(M.B.N')`. A accepts believing it talked to B, but B never used `N'` from step2 (it was chosen by the attacker), so the “peer X participated” mutual-auth condition fails.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+B’s long-term key compromise (sk(B)) lets the attacker impersonate **A to B**: the attacker can initiate with B using any \(M\) (step1 doesn’t bind \(M\) to A in a verifiable way for B), receive \(pk(B)\cdot B \cdot aenc\{N\}_{sk(B)}\) (decryptable once sk(B) is known), and then send step3 \(aenc\{pk(A)\cdot N\}_{pk(B)}\) (encrypting under public \(pk(B)\) requires no secret). B will accept \(N\) as coming from A, so goal \(A \to^* B : B \cdot N\) fails under KCI.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+[step1] has no freshness/session identifier and uses `aenc{M}sk(A)` (effectively a signature on a static `M`). An attacker can record a previous valid step1 from A and replay it to B later; B has no way to detect it as old and will accept it again, starting a new run and responding with a fresh [step2]. This violates “any protocol message may be accepted at most once by a given recipient.”
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+B’s step2 sends the same fixed prefix `pk(B).B` plus an encryption under `sk(B)`, and there is no session identifier or freshness guaranteeing `N` is unique. If `B` ever reuses `N` (allowed by the model since `N` is just a `Number`, not declared fresh), then two distinct responder sessions with the same `M` will produce identical handshake transcripts (step1 is `aenc{M}sk(A)`, step2 repeats, step3 is `aenc{pk(A).N}pk(B)`, step4 is `h(M.B.N)`), hence also the same “traffic key” material derivable from the transcript (the only apparent key material is `M,B,N`). Thus two logically distinct sessions can merge/duplicate and violate session uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+B’s step2 message `pk(B) . B . aenc{N}sk(B)` is not bound to the intended peer A (it contains no identifier for A). Under an active attacker, B can start a session with the attacker (or another party) and send that same step2; the attacker can forward it to A, who will accept it and continue. This yields the same final transcript values (M, B, N and the same visible messages) for sessions where B’s peer view differs (B thinks it’s talking to the attacker, A thinks it’s talking to B), violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+[step2] sends `pk(B)` and `B` in the clear, directly revealing B’s static identity/key to any passive/active observer; additionally [step1] and [step2] use `aenc{...}sk(X)` which is effectively “encrypted under the sender’s long-term secret,” so the ciphertext is tied to (and thus identifies) the sender’s static key/identity.

@@ -1,0 +1,87 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 4
+Goals violated (no)    : 6
+Success rate           : 40.0% yes / 60.0% no
+========================================
+
+Protocol ISO_twopass_symm:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B,S;
+    Number RA,RB;
+    Data Text1,Text2,tagISO_twopass_symm1,tagISO_twopass_symm2;
+    Mapping pk,sk
+
+Knowledge:
+    A: A, B, pk(A), sk(A), pk(S);
+    B: A, B,sk(B) pk(S),pk(A);
+
+Public:
+    pk(A),pk(B),pk(S);
+
+Private:
+    sk(A), sk(s),sk(B);
+
+Actions:
+    [m1] B -> A (RB) : tagISO_twopass_symm1 . RB;
+    [m2] A -> B (RA) : aenc{ tagISO_twopass_symm2 . A . pk(A) }sk(s) .
+                       aenc{ RA . RB . B . Text2 }sk(A);
+
+Goals:
+    B ->* A : Text2;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+The protocol does not establish any shared transport data key. The messages exchanged are for authentication and transferring the data `Text2` using a digital signature, not for key agreement. The `ChannelKeys` section, which would define such a key, is empty.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The secret `Text2` is sent inside a signature, `aenc{ RA . RB . B . Text2 }sk(A)`. Signing provides authenticity and integrity but not confidentiality. An adversary can intercept this message and, by knowing the public key `pk(A)`, can read the signed content `RA . RB . B . Text2`, thereby learning the secret `Text2`.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+<justification>The protocol does not provide Forward Secrecy because it does not provide any confidentiality for the application data `Text2`. In message `m2`, the term `aenc{ RA . RB . B . Text2 }sk(A)` represents the data `RA . RB . B . Text2` signed with A's private key. A signature does not encrypt the data. Therefore, the adversary can intercept this message and read the cleartext `Text2` directly from the network traffic during the session, without needing to compromise any keys.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The protocol fails to authenticate B to A. An active adversary can impersonate B by initiating the protocol with A by sending message `[m1]` with a chosen nonce. A has no way to verify that this message originated from the real B, as it is not signed or authenticated. A will then respond with `[m2]`, completing its part of the handshake under the false belief that it is communicating with B, while B was never involved in the exchange.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+To impersonate agent A to the compromised recipient B, the attacker must be able to forge message `m2`. This message contains a component `aenc{ RA . RB . B . Text2 }sk(A)`, which is signed with A's private key, `sk(A)`. In the specified KCI attack model, the attacker compromises the recipient's key, `sk(B)`, but not the keys of other honest parties. Therefore, the attacker does not know `sk(A)` and cannot create the required signature to successfully impersonate A.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: yes
+Reasoning: (not provided)
+
+---8: Session Uniqueness ---
+Result: yes
+Reasoning: (not provided)
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+<justification>In message m2, the identity A is asymmetrically encrypted with the private key sk(s), and the identity B is encrypted with the private key sk(A). Since the corresponding public keys pk(S) and pk(A) are public, an adversary can use them to decrypt these ciphertexts and recover the identities A and B.

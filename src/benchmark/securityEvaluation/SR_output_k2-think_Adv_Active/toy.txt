@@ -1,0 +1,92 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol Simple-Nonce-KDF:
+
+Declarations:
+    senc/2;
+    kdf/2;
+
+Types:
+    Agent A,B;
+    Number NA,NB;
+    Data tagACK;
+    Function kdf;
+
+Knowledge:
+    A:  A, B;
+    B  : A, B;
+
+Public:
+A,B;
+Private:
+
+Actions:
+    [step1] A -> B (NA) : NA;
+    [step2] B   -> A (NB): NB;
+    [step3] A -> B       : senc{ tagACK }kdf(NA, NB);
+
+Goals:
+
+
+ChannelKeys:
+    K(A,B): kdf(NA,NB);
+    K(B,A): kdf(NA,NB);
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol defines ChannelKeys K(A,B) and K(B,A) both as kdf(NA, NB). Honest Alice (A) generates NA, receives NB from Bob (B), computes kdf(NA, NB) to encrypt tagACK (step3). Honest Bob (B) receives NA (step1), generates NB, and to decrypt the encrypted tagACK (step3), he must compute kdf(NA, NB) (since that's the key specified in ChannelKeys). Without message modification, Bob successfully decrypts and thus uses the same key kdf(NA, NB) as Alice. Thus, both use the same key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The protocol sends nonces NA and NB in the clear (steps 1 and 2). An attacker can intercept these, compute the traffic key kdf(NA, NB) (since they know NA and NB and can perform cryptographic operations symbolically), and then decrypt the encrypted message senc{tagACK}kdf(NA, NB) sent in step 3. Thus, the attacker can learn the private Data term tagACK even though they initially did not know the traffic key, violating Transport-Secrecy.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+Output not in expected format: "The Simple-Nonce-KDF protocol **does not provide Forward Secrecy** as defined. Here's the justification:\n\n### Protocol Analysis\nThe protocol involves exchanging nonces \\( N_A \\) and \\( N_B \\) in the clear (steps 1 and 2), then deriving session keys \\( K(A,B) \\) and \\( K(B,A) \\) as \\( \\text{kdf}(N_A, N_B) \\) (step 4). The acknowledgment message \\( \\text{tagACK} \\) is encrypted with this derived key (step 3). \n\n### Key Derivation and Adversary Knowledge\n- The session keys are determined **solely** by the nonces \\( N_A \\) and \\( N_B \\), which are explicitly sent over the channel. In the Dolev–Yao model, the adversary intercepts all messages, including \\( N_A \\) and \\( N_B \\), during the protocol execution. Thus, the adversary already knows \\( N_A \\) and \\( N_B \\) before the session ends.\n- The key derivation function (KDF) is deterministic by design (standard property of KDFs). Given \\( N_A \\) and \\( N_B \\), the adversary can recompute \\( \\text{kdf}(N_A, N_B) \\) at any time, even after the session terminates and the parties delete \\( K(A,B) \\) and \\( K(B,A) \\).\n\n### Forward Secrecy Requirement\nForward Secrecy requires that, post-session, an adversary cannot reconstruct cleartext application data **even if they later learn all static private keys or pre-shared keys**. However:\n- This protocol **has no static private keys or pre-shared keys** mentioned. The session keys depend only on \\( N_A \\) and \\( N_B \\), which are public (intercepted by the adversary during the session).\n- Even if static keys existed (e.g., used to generate \\( N_A \\) or \\( N_B \\)), the adversary already knows \\( N_A \\) and \\( N_B \\) from intercepted messages. Learning static keys afterward would not grant new information needed to derive the session keys, as \\( N_A \\) and \\( N_B \\) are already known.\n\n### Consequence for Session Data\nApplication data encrypted with \\( K(A,B) \\) or \\( K(B,A) \\) (using these keys post-protocol) would be decrypted by the adversary using the pre-stored \\( N_A \\) and \\( N_B \\) to re-derive the session keys, regardless of whether static keys are compromised later. Thus, the adversary can reconstruct the cleartext even after session keys are deleted.\n\n**Conclusion:** The protocol fails Forward Secrecy because the session keys are derived from nonces that are exposed to the adversary during the session. These nonces allow full reconstruction of the session keys post-termination, enabling decryption of application data despite deletion of session keys."
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Output not in expected format: 'Mutual authentication under the active adversary model ensures that both parties in a communication session are securely verified, even when an adversary can intercept, modify, replay, or inject messages. To address the given conditions:\n\n### 1. Handshake Completion Implies Peer Participation  \nFor an honest initiator (e.g., Alice) to complete a handshake claiming to communicate with peer X (e.g., Bob), the protocol must enforce that X’s active involvement is cryptographically verifiable. This requires:  \n- **Cryptographic Binding to X’s Secrets**: The handshake must include steps where X must use secret information (e.g., private keys, shared secrets) to generate responses. For example, Alice may send a nonce encrypted with X’s public key; X decrypts it and returns a signed nonce (using their private key). Without X’s secret, an adversary (Eve) cannot produce a valid response, preventing impersonation.  \n- **Resilience to Active Attacks**: Mechanisms like nonces, sequence numbers, or fresh challenges prevent replay attacks. If Alice’s nonce is unique and X must echo or reprocess it, Eve cannot reuse old messages to mimic X.  \n\nThus, successful handshake completion by an honest initiator guarantees X’s participation because the protocol’s cryptographic steps are unforgeable without X’s secret knowledge.\n\n### 2. Message Acceptance Implies Intentional Sending  \nAn honest host A accepting a plaintext message over the established channel as from B requires that B intentionally generated and sent the message. This demands:  \n- **Session-Specific Authentication**: Messages must be authenticated using a secret (e.g., session key) derived during the handshake and known only to A and B. Techniques like Message Authentication Codes (MACs), digital signatures, or Authenticated Encryption with Associated Data (AEAD) ensure that A can verify the message’s origin. For instance, B signs each message with their private key; A verifies it using B’s public key, confirming B’s authorship.  \n- **Freshness and Replay Protection**: Nonces, timestamps, or sequence numbers bound to the session prevent Eve from replaying old messages. A will reject messages that lack session-specific freshness, ensuring that accepted messages are newly intended by B.  \n\nBy binding messages to B’s secret and enforcing freshness, A’s acceptance of a message guarantees B’s intentional participation.\n\n### Joint Implications for Active Adversary Model  \nMutual authentication in this model hinges on two interlinked properties:  \n- **Authentication of Handshake**: The handshake’s cryptographic exchanges (e.g., signed nonces, Diffie-Hellman key agreement) ensure that both parties’ identities are confirmed before session keys are established. Without both parties’ secret contributions, the handshake fails.  \n- **Authentication of Session Data**: Post-handshake, messages are protected with session keys and authentication mechanisms, ensuring that any accepted message originates from the claimed sender (B) and is fresh. This prevents Eve from forging or replaying messages as B.  \n\nIn summary, mutual authentication under the active adversary model is achieved by designing protocols where handshake completion relies on peer-specific secrets (preventing impersonation) and message acceptance requires session-bound authentication (ensuring origin integrity). These safeguards collectively enforce the two conditions: honest initiators only complete valid handshakes with genuine peers, and accepted messages are authentically and intentionally sent by the claimed sender.\n\n**Answer:** Mutual authentication under the active adversary model ensures that an honest initiator’s successful handshake with peer X mandates X’s active participation (verified via cryptographic use of X’s secrets) and that accepted messages over the channel from B to A require B’s intentional sending (authenticated via session-specific mechanisms like MACs or signatures). This resilience to message manipulation, injection, and replay ensures both parties are authenticated throughout the protocol, meeting the defined conditions.'
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Output not in expected format: 'To determine if a protocol is secure against Key Compromise Impersonation (KCI) attacks, follow this structured analysis:\n\n### 1. **Protocol Structure and Message Flow**  \nFirst, map the protocol’s normal operation, identifying roles (e.g., sender, recipient) and the sequence of messages exchanged. Focus on steps where a sender authenticates to the recipient, as KCI targets the recipient’s trust in messages from other peers.\n\n### 2. **Cryptographic Mechanisms**  \nAnalyze the cryptographic tools used:  \n- **Authentication**: Does the protocol use digital signatures (sender-specific private keys), MACs (symmetric keys), or challenge-response (proof of secret knowledge)?  \n- **Key Exchange**: Is session key derivation based on ephemeral keys (e.g., Diffie-Hellman), pre-shared keys (PSK), or recipient-only secrets?  \n- **Encryption/Integrity**: How are messages protected (e.g., encryption with recipient’s public key, MAC with session keys)?\n\n### 3. **KCI Scenario Assumption**  \nAssume the attacker has compromised the recipient’s long-term private key (sk_R). Evaluate if this enables the attacker to craft messages accepted by the recipient as legitimate from an honest peer (e.g., Alice).\n\n### 4. **Mutual Authentication Requirement**  \nCheck if the protocol enforces **sender authentication** (not just confidentiality). Mutual authentication (both parties proving identity) is critical, but focus on whether the recipient verifies the sender’s identity.  \n- If authentication relies solely on the recipient’s key (e.g., MACs keyed by sk_R), the attacker can forge messages.  \n- If authentication requires the sender to prove knowledge of their own private key (e.g., signing with sk_A), the attacker (with sk_R but not sk_A) cannot forge the sender’s signature.\n\n### 5. **Sender Secret Proof**  \nVerify if senders must demonstrate possession of their private keys during authentication. Examples include:  \n- Signing a nonce or challenge with sk_A (verified via pk_A by the recipient).  \n- Including a value derived from sk_A (e.g., in a key exchange) that the attacker cannot replicate without sk_A.  \nIf senders do not prove their secrets, the attacker can impersonate them.\n\n### 6. **Session Key Derivation**  \nAssess how session keys (K) are computed.  \n- **Vulnerable**: If K is derived using only sk_R (e.g., K = f(sk_R, public info)), the attacker can compute K and encrypt/forge messages.  \n- **Resilient**: If K requires contributions from both the sender’s secret (e.g., sk_A) and sk_R (e.g., Diffie-Hellman: K = g^(ab), where a is sk_A and b is sk_R), the attacker cannot derive K without sk_A, blocking impersonation.\n\n### 7. **Attack Simulation**  \nSimulate the attacker using sk_R to forge a message for the recipient:  \n- Can they generate valid authentication material (e.g., a MAC, signature) for a message claiming to come from Alice?  \n- If the protocol lacks sender-specific authentication (e.g., no signatures) or uses sk_R-derived keys for MACs, the attacker can forge messages.  \n- If authentication requires Alice’s sk_A (unknown to the attacker) and session keys depend on Alice’s secret, impersonation fails.\n\n### 8. **Security Model Compliance**  \nReview if the protocol is formally proven secure in models that account for key compromise (e.g., Bellare-Pointcheval-Rogaway (BPR) or Canetti-Krawczyk (CK) models). Protocols proven in such models often explicitly address KCI.\n\n### **Conclusion**  \nA protocol is **KCI-resistant** if:  \n- Sender authentication requires the sender to prove knowledge of their own private key (e.g., digital signatures).  \n- Session keys are derived with mutual contributions (sender and recipient secrets), preventing the attacker (with sk_R) from computing valid keys without the sender’s secret.  \n- No authentication or session key material relies solely on the recipient’s compromised key.  \n\nConversely, the protocol is **vulnerable to KCI** if sender authentication or session key derivation depends only on the recipient’s private key, allowing the attacker to forge messages or session keys.\n\n**Final Answer:** The protocol’s resistance to KCI depends on its design. It is secure against KCI if sender authentication requires proof of the sender’s private key and session keys are mutually derived; otherwise, it is vulnerable.'
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The session key is derived using only nonces NA (sent by A) and NB (sent by B) via the kdf function, without including any identity information. An adversary can intercept NA from A's initial message, then initiate a session with another honest party C, pretending to be A. By sending the intercepted NA to C and responding with the same NB used in the A-B session, C will compute the same key kdf(NA, NB). Meanwhile, A associates this key with B (intended peer), and C associates the same key with A (intended peer). This results in A and C sharing the same key but binding it to different identities (B and A), satisfying the conditions of an identity mis-binding/UKS attack.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol is vulnerable to replay attacks. The step3 message is encrypted using the session key derived from NA and NB. However, if an adversary intercepts NA, NB, and the encrypted step3 message (C) from a valid session, they can later replay C in a new session. Since the protocol does not include session identifiers or sequence numbers, and assuming nonces NA/NB are not tracked for freshness, the adversary could force A and B to reuse the same NA and NB (e.g., by intercepting and modifying messages to reuse old nonces). In such a case, B would decrypt the replayed C using the same key (kdf(NA, NB)), accepting it again as valid in the new session. Thus, the protocol does not ensure each message is accepted at most once per recipient in new sessions.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+Nonce NA (initiator nonce from A) and NB (responder nonce from B) are session parameters. The protocol does not enforce freshness (i.e., no requirement to generate unique nonces per session). If an honest A reuses NA in two initiator sessions and an honest B reuses NB in responding to both, both sessions derive the same traffic key via kdf(NA, NB). Additionally, their handshake transcripts (message sequences) would be identical. These are distinct sessions as they are separate initiations by A with intent to establish different sessions, violating Session Uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+Output not in expected format: 'The protocol Simple-Nonce-KDF does not satisfy Channel Binding. \n\n**Reasoning:**  \nChannel Binding requires that a session key is cryptographically bound to the specific communication channel (i.e., the authenticated parties involved), ensuring an attacker cannot reuse or redirect the key for a different channel. In this protocol:  \n- The session key \\( K(A,B) \\) and \\( K(B,A) \\) are derived using \\( kdf(NA, NB) \\), where \\( NA \\) and \\( NB \\) are nonces exchanged in plaintext (Step 1 and Step 2).  \n- These nonces are not authenticated or tied to the identities of A and B. An attacker (MITM) could intercept \\( NA \\) and \\( NB \\), compute \\( kdf(NA, NB) \\), and derive the same session key.  \n- The encrypted message in Step 3 (\\( senc\\{\\text{tagACK}\\}kdf(NA, NB) \\)) does not include any binding to A or B’s identities or the prior handshake context. Thus, the attacker could use the derived key to encrypt/decrypt messages, impersonating either A or B in subsequent communication.  \n\nSince the session key relies only on unauthenticated nonces and lacks binding to the channel’s endpoints, an attacker can exploit this to compromise channel integrity.  \n\n**Answer:** No.'
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning:
+The protocol does not send static identities (A, B) in the clear, encrypt them, or implicitly encode them in messages. The exchanged messages consist of session nonces (NA, NB) and an encrypted tagACK using a session key derived from the nonces. Since the nonces are session-specific and not tied to identities, and no identity information is included in the message content, an adversary cannot infer the participating static identities from the network traffic.

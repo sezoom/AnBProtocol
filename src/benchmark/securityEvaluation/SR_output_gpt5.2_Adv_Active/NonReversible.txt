@@ -1,0 +1,94 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol NonReversible:
+
+Declarations:
+    senc/2;
+    f/2
+
+Types:
+    Agent A,B;
+    Number NA,NB;
+    Data    tagNonReversible1,tagNonReversible2,tagNonReversible3,tagNonReversible4,tagNonReversible5,tagNonReversible6,tagNonReversible7;
+    Symmetric_key skAB;
+    Function f;
+
+Knowledge:
+    A: A, B, skAB;
+    B: B, A, skAB;
+
+Public:
+A,B;
+Private:
+
+Actions:
+    [m1] B -> A (NB)        : tagNonReversible1 . B . NB;
+    [m2] A -> B (NA . K)    : tagNonReversible2 . A .
+                               senc{ tagNonReversible3 . f{tagNonReversible6, NB} . NA . A . K }skAB;
+    [m3] B -> A             : tagNonReversible4 . B .
+                               senc{ tagNonReversible5 . f{tagNonReversible7, NA} }K;
+
+Goals:
+    A *->* B : NA;
+    B *-> A : NB;
+    K secret between A,B;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both sides derive/use the same transport key \(K\): \(A\) chooses \(K\) and sends it inside \(\text{senc}\{\ldots K\}_{skAB}\) in \([m2]\); only \(B\) (knowing \(skAB\)) can recover exactly that \(K\) and then uses it to encrypt \([m3]\). With no message modification and honest parties, \(A\) decrypts \([m3]\) using the same \(K\), so the completed handshake implies key agreement/correctness (also in the PSK setting since \(skAB\) is shared and only transports \(K\)).
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+K is sent in-the-clear as part of message [m2]’s transport payload “(NA . K)” (i.e., not under encryption). Since K is the traffic key used in [m3]’s encryption, the attacker learns K from [m2] and can decrypt [m3], violating Transport-Secrecy (even if the attacker did not initially know K).
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+Because the session key **K** (used to protect later application data) is sent in **m2** encrypted only under the long‑term pre‑shared key **skAB**: `senc{ ... K }skAB`. After the session, the adversary learns **skAB** (and all static keys), so they can decrypt the recorded **m2** to recover **K**, and then decrypt any past traffic protected with **K**. Hence past application data is recoverable after long‑term key compromise, so Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+B can be impersonated to A: the attacker sends `[m1]` with a chosen `NB` as if from B. A then sends `[m2]` encrypted under `skAB` (which the attacker can’t read) but containing `K` in plaintext inside the ciphertext. The attacker can choose any `K` value by replaying or causing A to use attacker-influenced `K` (it is not authenticated as coming from B). Then the attacker sends `[m3]` to A using that `K` (since `[m3]` is only protected by `K`, not by `skAB` or B’s identity). Thus A can complete the handshake “with B” even though B never participated, violating mutual authentication.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises **skAB** (A’s long‑term symmetric key for talking to B), they can impersonate **A to B**: after receiving `[m1]` from B with `NB`, the attacker computes `f(tagNonReversible6, NB)` and sends a valid `[m2]` encrypted under `skAB` with attacker-chosen `NA` and `K`. B will accept it as coming from A. This is exactly a KCI break (compromised recipient’s long‑term key enables impersonation of an uncompromised peer).
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+B’s message **[m1]** is `tagNonReversible1 . B . NB` and contains only a nonce `NB` with no session identifier or freshness check tied to A’s later state. Under Dolev–Yao, an attacker can record a previously valid `[m1]` from B and replay it to A later, causing A to accept it again and proceed to generate/send a new `[m2]` as if it were a fresh run with B. This violates “any protocol message may be accepted at most once by a given recipient.”
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+B’s “traffic key” \(K\) is not derived from fresh session parameters; it is an unconstrained variable received inside \(\text{senc}(\cdot)_{skAB}\) in \([m2]\). Since \(skAB\) is a long-term shared key, an active Dolev–Yao attacker who records one valid \([m2]\) from an honest run can replay that same \([m2]\) to \(B\) in a separate responder session (triggered by replaying/synthesizing \([m1]\)). \(B\) will decrypt \([m2]\), accept the same \(K\), and then send \([m3]\) under that \(K\) again. Thus two logically distinct honest responder sessions at \(B\) end with the same traffic key \(K\), and their \([m2]\) handshake transcript is identical, violating session uniqueness (session merging by replay).
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+An active attacker can reflect/replay messages so that two sessions end up with the same final transcript while the peers’ views differ: B’s last message encrypts under the session key `K` (sent by A only inside `senc{...}skAB`), but `K` is not bound to B’s identity or to `NB` outside that ciphertext. An attacker can forward A’s `[m2]` from a run with some `B1` to another `B2` (both sharing `skAB` with A in the model), causing both B-instances to accept and use the same `K` and produce identical `[m3]` ciphertexts, yielding the same final transcript but different peer identity/role state, violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+B’s static identity is sent in the clear in message m1 (`tagNonReversible1 . B . NB`) and again in m3 (`tagNonReversible4 . B . ...`), and A’s static identity is sent in the clear in m2 (`tagNonReversible2 . A . ...`). Thus, a passive observer of a single session can directly infer which long-term identities are participating without knowing any static private keys.

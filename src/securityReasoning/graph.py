@@ -14,8 +14,11 @@ from langgraph.checkpoint.memory import MemorySaver
 
 
 llm=make_llm(os.getenv("LLM_REASONING"),temperature=0.1)
+try:
+    Console().print(f"Model Name: [green]{llm.model_name}[/green]")
+except Exception as e:
+    Console().print(f"Model Name: [green]{llm.model}[/green]")
 
-Console().print(f"Model Name: [green]{llm.model_name}[/green]")
 Console().print(f"Temperature: [green]{llm.temperature}[/green]")
 
 PROMPT_1_PATH = Path(__file__).resolve().parent / "securityGoals" / "1.txt"
@@ -41,9 +44,21 @@ def parse_goal_output(text: str):
         return "no", "Empty model output."
 
     s = text.strip()
-
     # Grab first token as yes/no
-    m = re.match(r"^(yes|no)\b(.*)$", s, flags=re.IGNORECASE | re.DOTALL)
+    YES_NO_RE = re.compile(r"""(?isx)
+    ^ \s*                               # leading whitespace
+    (?:                                 # optional prefixes (repeatable)
+        (?:\(?\d+\)?\s*(?:[.)]|[:\-])\s*)  # 1. / 1) / (1). / 1: / 1-
+      | (?:[-*+•–—]\s*)                   # - / * / + / • / – / —
+    )*
+    <? \s*                              # optional "<"
+    (yes|no)\b                          # capture yes/no as a whole word
+    \s* >?                              # optional ">"
+    \s* (.*)                            # rest (reason), trimmed later
+    $ 
+    """)
+
+    m = YES_NO_RE.match(s)
     if not m:
         # Fallback: if we can't find yes/no, treat as 'no' with explanation
         return "no", f"Output not in expected format: {text!r}"
@@ -85,7 +100,12 @@ def call_llm_1(state: State):
     )
 
     output = (prompt | llm).invoke({"protocol": state['protocol'], "attackerModel": state['adversaryModel']})
-    result, reason = parse_goal_output(output.content)
+
+    if "k2-think" in os.getenv("LLM_REASONING"):
+        answer= extract_k2_think_answer(output.content)
+        result, reason = parse_goal_output(answer)
+    else:
+        result, reason = parse_goal_output(output.content)
     return {"resultForGoal1":result,"reasonForGoal1": reason}
 
 
@@ -95,7 +115,12 @@ def call_llm_2(state: State):
         template=PROMPT_2_PATH.read_text()
     )
     output = (prompt | llm).invoke({"protocol": state['protocol'], "attackerModel": state['adversaryModel']})
-    result, reason = parse_goal_output(output.content)
+
+    if "k2-think" in os.getenv("LLM_REASONING"):
+        answer= extract_k2_think_answer(output.content)
+        result, reason = parse_goal_output(answer)
+    else:
+        result, reason = parse_goal_output(output.content)
     return {"resultForGoal2":result,"reasonForGoal2": reason}
 
 
@@ -104,7 +129,11 @@ def call_llm_3(state: State):
         template=PROMPT_3_PATH.read_text()
     )
     output = (prompt | llm).invoke({"protocol": state['protocol'], "attackerModel": state['adversaryModel']})
-    result, reason = parse_goal_output(output.content)
+    if "k2-think" in os.getenv("LLM_REASONING"):
+        answer = extract_k2_think_answer(output.content)
+        result, reason = parse_goal_output(answer)
+    else:
+        result, reason = parse_goal_output(output.content)
     return {"resultForGoal3":result,"reasonForGoal3": reason}
 
 def call_llm_4(state: State):
@@ -112,7 +141,11 @@ def call_llm_4(state: State):
         template=PROMPT_4_PATH.read_text()
     )
     output = (prompt | llm).invoke({"protocol": state['protocol'], "attackerModel": state['adversaryModel']})
-    result, reason = parse_goal_output(output.content)
+    if "k2-think" in os.getenv("LLM_REASONING"):
+        answer = extract_k2_think_answer(output.content)
+        result, reason = parse_goal_output(answer)
+    else:
+        result, reason = parse_goal_output(output.content)
     return {"resultForGoal4":result,"reasonForGoal4": reason}
 
 def call_llm_5(state: State):
@@ -120,7 +153,11 @@ def call_llm_5(state: State):
         template=PROMPT_5_PATH.read_text()
     )
     output = (prompt | llm).invoke({"protocol": state['protocol'], "attackerModel": state['adversaryModel']})
-    result, reason = parse_goal_output(output.content)
+    if "k2-think" in os.getenv("LLM_REASONING"):
+        answer = extract_k2_think_answer(output.content)
+        result, reason = parse_goal_output(answer)
+    else:
+        result, reason = parse_goal_output(output.content)
     return {"resultForGoal5":result,"reasonForGoal5": reason}
 
 def call_llm_6(state: State):
@@ -128,7 +165,11 @@ def call_llm_6(state: State):
         template=PROMPT_6_PATH.read_text()
     )
     output = (prompt | llm).invoke({"protocol": state['protocol'], "attackerModel": state['adversaryModel']})
-    result, reason = parse_goal_output(output.content)
+    if "k2-think" in os.getenv("LLM_REASONING"):
+        answer = extract_k2_think_answer(output.content)
+        result, reason = parse_goal_output(answer)
+    else:
+        result, reason = parse_goal_output(output.content)
     return {"resultForGoal6":result,"reasonForGoal6": reason}
 
 def call_llm_7(state: State):
@@ -136,7 +177,11 @@ def call_llm_7(state: State):
         template=PROMPT_7_PATH.read_text()
     )
     output = (prompt | llm).invoke({"protocol": state['protocol'], "attackerModel": state['adversaryModel']})
-    result, reason = parse_goal_output(output.content)
+    if "k2-think" in os.getenv("LLM_REASONING"):
+        answer = extract_k2_think_answer(output.content)
+        result, reason = parse_goal_output(answer)
+    else:
+        result, reason = parse_goal_output(output.content)
     return {"resultForGoal7":result,"reasonForGoal7": reason}
 
 def call_llm_8(state: State):
@@ -144,7 +189,11 @@ def call_llm_8(state: State):
         template=PROMPT_8_PATH.read_text()
     )
     output = (prompt | llm).invoke({"protocol": state['protocol'], "attackerModel": state['adversaryModel']})
-    result, reason = parse_goal_output(output.content)
+    if "k2-think" in os.getenv("LLM_REASONING"):
+        answer = extract_k2_think_answer(output.content)
+        result, reason = parse_goal_output(answer)
+    else:
+        result, reason = parse_goal_output(output.content)
     return {"resultForGoal8":result,"reasonForGoal8": reason}
 
 def call_llm_9(state: State):
@@ -152,7 +201,11 @@ def call_llm_9(state: State):
         template=PROMPT_9_PATH.read_text()
     )
     output = (prompt | llm).invoke({"protocol": state['protocol'], "attackerModel": state['adversaryModel']})
-    result, reason = parse_goal_output(output.content)
+    if "k2-think" in os.getenv("LLM_REASONING"):
+        answer = extract_k2_think_answer(output.content)
+        result, reason = parse_goal_output(answer)
+    else:
+        result, reason = parse_goal_output(output.content)
     return {"resultForGoal9":result,"reasonForGoal9": reason}
 
 def call_llm_10(state: State):
@@ -160,7 +213,11 @@ def call_llm_10(state: State):
         template=PROMPT_10_PATH.read_text()
     )
     output = (prompt | llm).invoke({"protocol": state['protocol'], "attackerModel": state['adversaryModel']})
-    result, reason = parse_goal_output(output.content)
+    if "k2-think" in os.getenv("LLM_REASONING"):
+        answer = extract_k2_think_answer(output.content)
+        result, reason = parse_goal_output(answer)
+    else:
+        result, reason = parse_goal_output(output.content)
     return {"resultForGoal10":result,"reasonForGoal10": reason}
 
 

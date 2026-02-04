@@ -1,0 +1,94 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol DenningSacco:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent 	      A, B, S;
+    Number 		  t;
+    Data payload;
+    Symmetric_key skAS, skBS,kAB;
+
+
+Knowledge:
+    A: A,B, S, skAS;
+    B: A, B,S, skBS;
+    S: S, A, B, skAS, skBS;
+
+Actions:
+    [m1] A -> S             : A.B;
+    [m2] S -> A (kAB, t)    : senc{B.kAB.t.senc{A.kAB.t}skBS}skAS;
+    [m3] A -> B             : senc{A.kAB.t}skBS;
+    [m4] B -> A (payload)	: senc{payload}kAB;
+
+Goals:
+    kAB secret between A,B;
+    B ->* A : payload
+
+ChannelKeys:
+    K(A,B): kAB;
+    K(B,A): kAB;
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+S generates kAB and delivers it to A inside senc{...}skAS while the inner token senc{A.kAB.t}skBS (containing the same kAB) is forwarded intact to B. With honest A,B,S and no message modification A learns kAB from S and B learns the identical kAB by decrypting the inner blob under skBS. The pre-shared keys skAS/skBS ensure only the intended parties can read those fields, so both endpoints end up using the same transport key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+Messages: m1 = A -> S : A.B; m2 = S -> A : senc{B.kAB.t.senc{A.kAB.t}skBS}skAS; m3 = A -> B : senc{A.kAB.t}skBS; m4 = B -> A : senc{payload}kAB. Traffic key = kAB (used to encrypt payload in m4).
+
+Attack (why Transport‑Secrecy fails under the active model with post‑compromise): an adversary can record m3 and m4 on the network. If the adversary later learns a long‑term key (e.g. skBS or skAS by corrupting B or S), they can decrypt the recorded m3 to recover kAB and then decrypt recorded m4 to obtain payload. Thus payload confidentiality is not preserved against an adversary who later obtains those long‑term keys (no forward secrecy). If no post‑compromise of skAS/skBS is allowed, the attacker cannot learn kAB initially and cannot decrypt payload.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+If the adversary records the run (m2/m3/m4) and later learns the long‑term/pre‑shared keys (skAS and/or skBS), they can recover the session key kAB and then decrypt the application data. Concretely: with skAS the adversary decrypts m2 = senc{B.kAB.t.senc{A.kAB.t}skBS}skAS to obtain kAB; with skBS they decrypt m3 = senc{A.kAB.t}skBS to obtain kAB. In either case they can decrypt m4 = senc{payload}kAB, so forward secrecy is broken.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+A does not need evidence that B actually participated: A can “complete” after m2 on receipt of kAB/t from S even if ticket (m3) was never delivered to or decrypted by B. 
+Moreover the server S (and any principal who knows kAB) can produce valid ciphertexts under kAB, so when A accepts a plaintext encrypted with kAB it cannot be sure that B — and only B — intentionally sent it.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the adversary learns B’s long-term key skBS, they can forge or decrypt tickets for B. Concretely, the attacker picks a session key k* and timestamp t*, creates senc{A.k*.t*}skBS and sends it to B as if from A (m3). B decrypts, believes the ticket came from the server/A, installs k* and will accept payloads encrypted under k* as from A. Thus compromise of the recipient’s static key enables impersonation of other peers to that recipient (KCI).
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+An active attacker can record the ticket m3 = senc{A.kAB.t}skBS and replay it later to B. B knows skBS and will decrypt the ticket and accept kAB so long as the timestamp t still lies in the validity window; nothing in the protocol prevents reuse of the same ticket or detects that it was previously accepted. Thus a previously recorded valid message can be replayed and accepted again, so the protocol does not ensure resistance against replay.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+An active attacker can replay S->A (m2) messages or exploit S reusing kAB to make two distinct runs at A (and B) use the same traffic key / identical handshake transcript. Example replay attack: (1) A sends m1 to S; S generates kAB,t and sends m2 = senc{B.kAB.t.senc{A.kAB.t}skBS}skAS; attacker records m2 and delivers it to A so A forwards the inner ciphertext to B and a session s1 is established using kAB. (2) Later the attacker replays the recorded m2 to A (without S creating a new key). A accepts it as a separate initiator run s2 and again forwards the same inner ciphertext to B, producing a distinct run that uses the same kAB and produces the same handshake transcript. Because the protocol as specified neither enforces per-session fresh key generation nor binds replies to a unique request (or includes non-malleable freshness checks), Session Uniqueness is violated.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning:
+Justification: The crucial messages (m2 and m3) are sealed under the long‑term symmetric keys skAS and skBS. Identical final transcripts therefore imply the same ciphertexts for the ticket (senc{A.kAB.t}skBS) and the same outer envelope (senc{B.kAB.t.senc{A.kAB.t}skBS}skAS). Because those ciphertexts cannot be created or altered without knowledge of skAS/skBS, any two sessions with the same transcript must involve the same principals (A and the holder of skBS, i.e. B), see the same identities/roles, and recover the same kAB from the ticket. Hence channel binding holds.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Message m1 (A -> S : A.B) carries both participant identities in the clear, so an eavesdropper of the session can learn which long‑term identities are involved. (Other identity occurrences are encrypted, but the clear m1 already breaks Identity Hiding.)

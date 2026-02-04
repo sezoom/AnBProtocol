@@ -1,0 +1,116 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol two:
+
+Declarations:
+    xor/2;
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number N;
+    Data M;
+    Symmetric_key Ks;
+    Function xor;
+
+Knowledge:
+    A : A, B, Ks;
+    B : A, B, Ks;
+
+
+Public:
+    A, B;
+Private:
+    ks;
+
+Actions:
+    [m1] A -> B (N) : N;
+    [m2] B -> A     : xor(N, Ks);
+    [m3] A -> B (M) : senc{xor(M, N)}Ks;
+
+Goals:
+    M secret between A,B;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The initiator (A) encrypts the data using the pre-shared key `Ks`. The responder (B) uses the same pre-shared key `Ks` to decrypt the data. As both honest parties possess the same `Ks` from the start, they use the same key for the transport of `M`.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The attacker learns N from message 1 and xor(N, Ks) from message 2. By computing xor(N, xor(N, Ks)), the attacker derives the key Ks. With Ks, the attacker can decrypt message 3 to learn M.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The adversary records `N` from message 1 and `senc{xor(M, N)}Ks` from message 3. After the session, the adversary learns the pre-shared key `Ks`. The adversary can then decrypt the recorded ciphertext using `Ks` to obtain `xor(M, N)`. By XORing this result with the recorded `N`, the adversary recovers the message `M`.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a reflection attack. An adversary can make an initiator A complete a handshake, believing it is talking to B, without B's participation. The adversary intercepts A's initial message `N` to B. It then starts a new session back to A, pretending to be B and replaying the same nonce `N`. A, acting as a responder in this second session, calculates and sends `xor(N, Ks)`. The adversary captures this response and forwards it to A as the reply for the original session. A accepts this valid-looking response and authenticates B, even though B was never involved. This violates the handshake authentication condition.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+The attacker compromises the shared key `Ks`. To impersonate A to B, the attacker can initiate the protocol by sending a nonce `N` to B. B will respond with `xor(N, Ks)`. Since the attacker knows both `N` and the compromised key `Ks`, it can construct the final message `senc{xor(M, N)}Ks` for any message `M` of its choice. B will accept this message as legitimately coming from A, thus allowing the attacker to successfully impersonate A.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a reflection attack leading to an unknown key-share. The protocol messages are symmetric; they do not include identities or distinguish between the initiator and responder roles. An adversary can intercept an initiation message from party A intended for B, and replay it back to A as if it were an initiation message from B. A will then compute the correct response to its own challenge and send it to the adversary, who can then forward it back to A to complete the first session. A ends up completing a session with itself, while believing it is communicating with B.
+
+**Attack Trace:**
+
+Let's denote A's initiator session as A_i and A's responder session as A_r. The adversary is I. A believes it shares key Ks with B.
+
+1.  `A_i -> I(B) : N`
+    A, as initiator, sends a nonce N to start a session with B. The adversary I intercepts it.
+
+2.  `I(B) -> A_r : N`
+    I replays the nonce N to A, pretending to be B initiating a new session.
+
+3.  `A_r -> I(B) : xor(N, Ks)`
+    A, now in the responder role, receives N, computes the response using the key it shares with B (Ks), and sends it. I intercepts this response.
+
+4.  `I(B) -> A_i : xor(N, Ks)`
+    I replays the response from A_r back to A_i.
+
+5.  A_i receives `xor(N, Ks)`, verifies it with its original nonce N (`xor(xor(N, Ks), Ks) == N`), and accepts. It believes it has authenticated B. A_i now sends the payload:
+    `A_i -> I(B) : senc{xor(M, N)}Ks`
+
+**Conclusion:**
+
+At the end of this trace, A (in its initiator role) has completed a session and believes it shares a key/session with peer B. However, B was never involved. This is an identity mis-binding attack where A is mistaken about its peer. Specifically, it's a UKS attack where U=A (initiator) and V=A (responder) both complete a session with the same parameters, both believing their peer is B, when in fact they are talking to each other.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>An attacker can record all messages from a valid session: `N`, `xor(N, Ks)`, and `senc{xor(M, N)}Ks`. The attacker can then start a new session with B by replaying the recorded `N`. B will respond with `xor(N, Ks)`. The attacker then replays `senc{xor(M, N)}Ks`. B will accept this message as valid because it has no way to verify the freshness of the nonce `N` it received at the start of the new session.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>An adversary can intercept the initiator's first message `N` and replay it to the responder `B`. The responder `B` has no way to detect the replay and will start a new, distinct session for each received `N`. This results in two distinct honest responder sessions that share the exact same handshake transcript `(N, xor(N, Ks))`, violating the session uniqueness property.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+<justification>The protocol fails channel binding due to a role confusion attack. An adversary can interleave a session from A to B with another from B to A. By using A's nonce in B's session and forwarding the corresponding messages, the adversary can cause both A and B to observe the exact same final session transcript. However, A's view is that of an initiator, while B's view is that of a responder for that same transcript, violating the property that a single transcript corresponds to a single session view.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The static shared key Ks is revealed to a passive adversary. The adversary observes N in the first message and xor(N, Ks) in the second message, and can compute Ks by XORing these two values. This allows the adversary to identify the participants associated with that key.

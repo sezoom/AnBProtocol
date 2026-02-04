@@ -1,0 +1,95 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol NSCK:
+
+Declarations:
+    senc/2;
+    pre/2
+Types:
+    Agent A,B,S;
+    Number NA,NB,NB2;
+    Data    tagnsck1,tagnsck2,tagnsck3,tagnsck4,tagnsck5,tagnsck6,tagnsck7;
+    Symmetric_key KAB;
+    Function pre;
+    Symmetric_key skAS,skBS,KAB;
+
+Knowledge:
+    A: A, B,S, skAS;
+    B: B, A,S, skBS;
+    S: A, B,S, skAS, skBS;
+
+Public:
+    A,B,S;
+Private:
+    skAS,skBS,KAB;
+Actions:
+    [m1] A -> S (NA)    : tagnsck3 . A . B . NA;
+    [m2] S -> A (KAB)   : senc{ tagnsck6 . NA . B . KAB . senc{ tagnsck4 . KAB . A }skBS }skAS;
+    [m3] A -> B         : senc{ tagnsck2 . KAB . A }skBS;
+    [m4] B -> A (NB)    : senc{ tagnsck1 . NB }KAB;
+    [m5] A -> B         : senc{ tagnsck5 . pre(tagnsck7, NB) }KAB;
+
+Goals:
+    B ->* A : NB;
+
+ChannelKeys:
+    K(A,B): KAB;
+    K(B,A): KAB;
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The trusted server S generates a single session key `KAB` and distributes it to both A and B. A receives `KAB` in message `m2` encrypted with `skAS`, and B receives the same `KAB` in message `m3` (the ticket) encrypted with `skBS`. Since both parties receive the identical key from the trusted server, they will use the same key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a replay attack. An attacker can replay an old ticket, `senc{tagnsck2 . KAB . A}skBS`, to B, where the session key `KAB` has been previously compromised. B has no way to verify the freshness of the ticket and will accept the compromised key `KAB` for a new session with A. Consequently, when B sends the transport message `senc{tagnsck1 . NB}KAB`, the attacker can decrypt it and learn the nonce `NB`, thus breaking transport secrecy.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The session key KAB is encrypted with the long-term symmetric key skAS in message m2. If an adversary records the session and later learns the static key skAS, they can decrypt the recorded message m2 to recover the session key KAB and subsequently decrypt all application data from that session.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The protocol fails to authenticate the initiator (A) to the responder (B) and is vulnerable to a reflection/man-in-the-middle attack, similar to the Lowe attack on the original Needham-Schroeder protocol. An adversary who has compromised a previous session key (`KAB_old`) can replay the corresponding ticket to B. When B issues a fresh nonce challenge, the adversary can use a concurrent session with A to trick A into performing the required cryptographic operation on B's nonce. The adversary then forwards the result to B, successfully completing the handshake. B believes it has established a fresh session with A, but A is not a willing participant in this specific session, violating the condition for mutual authentication.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+<justification>The protocol is not secure against Key Compromise Impersonation. An attacker who has compromised the recipient B's long-term key `skBS` can learn the session key `KAB`. This is achieved by intercepting the ticket `senc{tagnsck4 . KAB . A}skBS` (forwarded by A in message 3) and decrypting it with the known key `skBS`. Once the attacker knows `KAB`, they can intercept message 4 from B, `senc{tagnsck1 . NB}KAB`, and decrypt it to learn the nonce `NB`. This directly violates the specified secrecy goal. Furthermore, knowing `KAB` allows the attacker to impersonate A to B by correctly responding to B's challenge.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to an impersonation attack via replay. If an adversary compromises a past session key, KAB, they can replay the ticket containing that key (`senc{...KAB...A}skBS`) to B. B will accept this old ticket, believing A is initiating a new session. Since the adversary knows the compromised key KAB, they can successfully complete the subsequent nonce-based challenge-response handshake, thus impersonating A to B. B incorrectly believes it shares the key KAB with A for a new session, when A is not participating at all.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a replay attack. An attacker can capture message `m3`, `senc{ tagnsck2 . KAB . A }skBS`, from a completed session. Since this message lacks a nonce or timestamp for B to verify its freshness, the attacker can replay it to B later. If the attacker has compromised the old session key `KAB` from that session, they can intercept B's subsequent challenge (`m4`), use the compromised key to craft a valid response (`m5`), and successfully impersonate A to B.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a replay attack on message m3. An adversary can intercept `m3 = senc{ tagnsck2 . KAB . A }skBS` and send it to the responder B multiple times. Since m3 contains no nonce or other freshness indicator, B cannot distinguish a replayed message from a new, legitimate request. B will therefore initiate a new, distinct responder session for each reception of the replayed message. All of these distinct sessions will share the exact same traffic key `KAB`, violating the principle that there should be at most one honest responder session for any given traffic key.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning:
+Agent A cannot construct message 3, `senc{ tagnsck2 . KAB . A }skBS`, because it does not know the symmetric key `skBS`. Therefore, the protocol never completes between honest parties. The channel binding property holds vacuously as its precondition is never met.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+In the first message `[m1] A -> S`, the identities of the initiator `A` and the responder `B` are sent in the clear. An adversary can intercept this message and directly learn which identities are participating in the session.

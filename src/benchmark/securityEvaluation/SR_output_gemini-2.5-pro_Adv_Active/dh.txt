@@ -1,0 +1,115 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol DIFFIE_HELLMAN:
+
+Declarations:
+    g/0;
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number x,y,n;
+
+Knowledge:
+    A : B,A, g();
+    B : A, B, g();
+
+Public:
+    B,A, g();
+
+Private:
+
+Actions:
+    [dh_1] A -> B (x) : g()^x;
+    [dh_2] B -> A (y) : g()^y;
+    [dh_3] A -> B (n) : senc{ n }((g()^x)^y));
+
+Goals:
+   ((g()^x)^y)) secret between A,B;
+    A -> B :((g()^x)^y));
+
+ChannelKeys:
+    K(A,B): ((g()^x)^y));
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Assuming no active attacker modifies the messages, Alice computes the shared key as (g^y)^x and Bob computes it as (g^x)^y. Due to the properties of modular exponentiation, these two values are mathematically identical (g^(xy)), ensuring both parties derive the same key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The protocol lacks authentication. An active adversary can perform a man-in-the-middle attack by intercepting the public values `g^x` and `g^y` and replacing them with their own. This allows the adversary to establish separate shared keys with A and B, enabling them to intercept, decrypt, and read the transport message `senc{ n }((g()^x)^y))`.
+
+---3: Forward Secrecy ---
+Result: yes
+Reasoning:
+<justification>The session key `(g^x)^y` is derived exclusively from ephemeral secrets `x` and `y`, which are discarded after the session. The protocol does not use any static private keys or pre-shared keys. Therefore, an adversary learning any long-term keys after the session concludes gains no information that would help them compute the past session key from the recorded transcript (`g^x`, `g^y`).
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a man-in-the-middle attack. An adversary can intercept the ephemeral public keys (`g^x` and `g^y`) and replace them with their own. This leads to the initiator (A) establishing a shared key with the adversary, and the responder (B) also establishing a different shared key with the adversary. Since the identities of the parties are not cryptographically bound to their ephemeral public keys, neither party can be certain of the other's identity.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+<justification>The protocol lacks any authentication mechanism. An active adversary can perform a Man-in-the-Middle (MitM) attack by intercepting A's initial message and substituting their own public key. The recipient B has no way to verify the identity of the sender and will establish a shared key with the adversary, believing it is communicating with A. This constitutes a successful impersonation.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification>
+The protocol is vulnerable because the identities of the participants are not cryptographically bound to the exchanged messages. This allows an active adversary to perform an identity mis-binding (or Unknown Key-Share) attack.
+
+1.  **Key Computation:** The session key `K = (g^x)^y` is derived solely from the ephemeral public keys `g^x` and `g^y`. The identities of the parties `A` and `B` are not used as inputs in the key derivation process.
+
+2.  **Attack Scenario:** An adversary `I` can mount a reflection attack between two honest parties, `A` and `B`.
+
+    *   **Trace:**
+        1.  `A -> I : g^x`
+            (A initiates a session, believing she is talking to adversary `I`.)
+        2.  `I(A) -> B : g^x`
+            (I replays `A`'s message to `B`, impersonating `A`.)
+        3.  `B -> I(A) : g^y`
+            (B responds to the entity she believes is `A`. `I` intercepts.)
+        4.  `I -> A : g^y`
+            (I replays `B`'s message to `A`, as if it were `I`'s own response.)
+        5.  `A -> I : senc{ n }((g^y)^x)`
+            (A computes the key `K = g^(xy)`, believes it is shared with `I`, and sends the final message.)
+        6.  `I(A) -> B : senc{ n }((g^x)^y)`
+            (I forwards the encrypted message to `B`.)
+
+    *   **Explanation:**
+        *   Honest party `A` completes a session and computes the key `K = g^(xy)`. From `A`'s perspective, she successfully established this key with peer `I`.
+        *   Honest party `B` also computes the same key `K = g^(xy)`. `B` receives the final encrypted message, decrypts it successfully, and believes she has established the key with peer `A`.
+        *   The result is that `A` and `B` share a key `K`, but `A` is mistaken about her peer's identity (she thinks it's `I`, but it's actually `B`). This is a successful identity mis-binding attack.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>The protocol lacks freshness mechanisms. An attacker can record the message `senc{ n }((g()^x)^y))` from a valid session. If the attacker can later trick B into re-using the same exponent `y` (e.g., by replaying A's initial `g()^x` message), the attacker can successfully replay the recorded encrypted message, and B will accept it as a new, valid message because it will compute the identical session key.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a reflection/interleaving attack. An adversary can intercept two distinct session initiations from an honest party A, say `g^x1` (for session 1) and `g^x2` (for session 2). The adversary can then send `g^x2` as the response in session 1 and `g^x1` as the response in session 2. The honest party A will compute the key `(g^x2)^x1` for session 1 and `(g^x1)^x2` for session 2. These two keys are identical (`g^(x1*x2)`), meaning two distinct initiator sessions end up with the same traffic key, which violates session uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a Man-in-the-Middle (MitM) attack because it lacks authentication. An adversary `I` can impersonate `B` to `A`. `A` will establish a session with `I` believing it is `B`. This session between `A` and `I` can have an identical transcript to a legitimate session where `A` intended to talk to `I`. However, in the attacked session, `A`'s view is that its peer is `B`, while in the legitimate session, its peer is `I`. Since two sessions can have the same transcript but a different view of the peer identity, channel binding is violated.
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning:
+The protocol messages consist only of ephemeral Diffie-Hellman public values (`g^x`, `g^y`) and a symmetrically encrypted message. No static identities, static keys, or certificates derived from them are ever transmitted, either in the clear or encrypted.

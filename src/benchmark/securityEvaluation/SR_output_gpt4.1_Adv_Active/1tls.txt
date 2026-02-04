@@ -1,0 +1,128 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 6
+Goals violated (no)    : 4
+Success rate           : 60.0% yes / 40.0% no
+========================================
+
+Protocol TLS:
+
+Declarations:
+    aenc/2;
+    senc/2;
+    hash/1;
+    prf/3;
+Types:
+    Agent A,B,S;
+    Number NA,NB,Sid,PA,PB,PMS;
+    Data tagTLS1,tagTLS2,tagTLS3,tagTLS4;
+    Function hash,clientK,serverK,prf;
+    Mapping pk,sk
+Knowledge:
+    A : A, B, S, pk(A), sk(A), pk(B), pk(S);
+    B : A, B, S, pk(B), sk(B), pk(A), pk(S);
+    S : S, pk(S), sk(S), B, A, pk(A),  pk(B);
+
+Public:
+    pk(A),pk(B), pk(S), A,B, S;
+Private:
+    sk(A), sk(B), sk(S);
+
+Actions:
+    [m1] A -> B (NA,Sid,PA) :
+        A . B . Sid . NA . PA . tagTLS1;
+
+    [m2] B -> A (NB,PB) :
+        B . A . Sid . NA . NB . PB . tagTLS2
+        . aenc{ B . pk(B) }sk(S);
+    [m3] A -> B (PMS)        : aenc{A . pk(A)}sk(s)
+                               . aenc{PMS}pk(B)
+                               . aenc{hash(NB . B . PMS . tagTLS3)}sk(A)
+                               . senc{ hash( A . B . Sid . NA . NB . PA . PB ) }prf(PMS,NA,NB);
+    [m4] B -> A              : senc{hash( A . B . NA . NB . Sid . PA . PB . PMS . tagTLS4)}prf(PMS,NA,NB);
+
+Goals:
+    /*  B authenticates A on prf(PMS,NA,NB); */
+    B -> A : prf(PMS, NA, NB);
+    prf(PMS,NA,NB) secret between A,B;
+
+ChannelKeys:
+    K(A,B): prf(PMS,NA,NB);
+    K(B,A): prf(PMS,NA,NB);
+
+end
+
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol guarantees correctness: both honest initiator (A) and responder (B), if they complete the handshake without message modification, derive the same transport data key prf(PMS,NA,NB) on both sides. This is because PMS, NA, and NB are exchanged and authenticated in the protocol, and the key derivation function prf(PMS,NA,NB) is used identically by both parties.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+The traffic key is prf(PMS,NA,NB), derived from the premaster secret PMS and nonces NA, NB. All transport messages (m3, m4) encrypted with this key are only sent after PMS is exchanged using public-key encryption (aenc{PMS}pk(B)), and the attacker does not know pk(B)'s private key (sk(B)) unless B is dishonest or sk(B) is leaked. Under the Dolev–Yao model, the attacker cannot break the encryption or derive PMS or prf(PMS,NA,NB) without the private key. Thus, secrecy of the traffic key and encrypted transport messages holds as long as the endpoints are honest and the attacker does not initially know the traffic key.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+After the session ends and all session keys are deleted, if the adversary learns all static private keys (sk(A), sk(B), sk(S)), they can decrypt the aenc{PMS}pk(B) message from [m3] and recover the session's PMS (pre-master secret). With PMS and the nonces (NA, NB), which are sent in the clear, the adversary can compute prf(PMS,NA,NB), reconstruct the session key, and decrypt past application data. Therefore, Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol as specified does not guarantee mutual authentication under the Dolev–Yao active adversary model. In particular, there is no explicit step where B proves knowledge of PMS or the session key to A before A sends sensitive data. The only message from B to A after PMS is established ([m4]) is encrypted under the session key, but if an active adversary can interfere before this point, A may accept the handshake without being sure that B is present and has participated honestly. Thus, the condition "If an honest initiator completes the handshake claiming to talk to peer X, then X must have participated in that handshake as the peer" is not fully guaranteed.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises B's long-term private key sk(B), they can decrypt aenc{PMS}pk(B) in message [m3], learn PMS, and compute prf(PMS,NA,NB). This allows the attacker to impersonate any client A to B and complete the protocol as if they were A, violating KCI resistance.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning:
+The protocol is resistant to identity mis-binding / UKS attacks.
+
+**Reasoning:**  
+The session/traffic key is derived as `prf(PMS, NA, NB)`, where:
+- `PMS` (pre-master secret) is sent encrypted under `pk(B)` and is authenticated by a signature from `A` (in m3).
+- The handshake includes explicit identities and roles in all messages and in the signed and hashed data:  
+  - In m1, A sends `(NA, Sid, PA)` with its own identity and B's.
+  - In m2, B responds with `(NB, PB)` and a signature over its own identity and public key.
+  - In m3, A signs a hash over `(NB, B, PMS, tagTLS3)` and includes a signature over its own identity and public key.
+  - The session key is authenticated by a MAC over all identities, nonces, and parameters: `hash(A . B . Sid . NA . NB . PA . PB)`.
+
+- Both parties verify signatures and MACs that bind the peer's identity to the session key derivation inputs.
+- The adversary cannot cause two honest parties to agree on the same key while associating it with different peer identities, because the key derivation and authentication steps are bound to the explicit identities and nonces exchanged in the protocol.
+
+Thus, the protocol is resistant to UKS/identity mis-binding attacks.
+
+---7: Resistance against Replay Attack ---
+Result: yes
+Reasoning:
+The protocol uses fresh nonces (NA, NB) and session identifiers (Sid) in each session, which are included in the cryptographic computations (hashes, signatures, PRF keys, and encryptions). This ensures that messages from one session cannot be replayed in another session and accepted as fresh, as the nonces and session IDs would not match. Thus, resistance against replay holds.
+
+---8: Session Uniqueness ---
+Result: yes
+Reasoning:
+The protocol is secure with respect to Session Uniqueness.
+
+- Session parameters: NA, NB (nonces), Sid (session ID), PA, PB (parameters), PMS (pre-master secret) are all chosen freshly per session (NA, NB, Sid, PA, PB, PMS are all modeled as fresh variables in each run).
+- Traffic keys: prf(PMS, NA, NB) is computed from PMS, NA, NB, all of which are fresh per session.
+- Attack attempts: For two distinct initiator or responder sessions to end with the same traffic key or handshake transcript, they would need to use the same PMS, NA, NB. Since these are modeled as fresh per session, and the protocol messages include these values explicitly (and are bound to the session via signatures and encryption), the adversary cannot force two honest sessions to reuse these values without breaking the model's assumptions.
+- Handshake transcript: Includes all session-unique values (NA, NB, Sid, PA, PB), so two distinct sessions cannot have the same transcript unless all these values are the same, which is prevented by their freshness.
+
+Therefore, the protocol satisfies Session Uniqueness.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning:
+The protocol satisfies channel binding because the final session transcript (the sequence of exchanged messages and their contents) uniquely determines the session state, including peer identities (A and B), roles, and all relevant nonces and parameters (NA, NB, Sid, PA, PB, PMS). The session key prf(PMS,NA,NB) is derived from these values, ensuring that only sessions with identical transcripts derive the same key and state.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The static identities (A, B) and their public keys (pk(A), pk(B)) are sent in the clear in messages [m1] and [m2], and also appear as plaintext in the structure of encrypted and signed messages. An adversary observing the protocol can directly learn which parties are involved in the session, so the protocol does not satisfy Identity Hiding.

@@ -1,0 +1,97 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol ISO_onepass_pk:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B;
+    Number NA;
+    Data    Text1,tagISO_onepass_pk1,tagISO_onepass_pk2;
+    Mapping pk,sk
+
+Knowledge:
+    A: A, B, pk(A), sk(A), pk(B);
+    B: B,A, pk(B),sk(B), pk(A);
+
+Public:
+    pk(A), pk(B);
+
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [m1] A -> B (NA) :
+        aenc{ tagISO_onepass_pk1 . A . pk(A) }sk(A) .
+        aenc{ tagISO_onepass_pk2 . NA . B . Text1 }sk(A);
+
+Goals:
+    B ->* A : Text1;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The initiator A includes the key `Text1` in a message and signs it with its private key `sk(A)`. The responder B verifies the signature using A's public key `pk(A)` and extracts `Text1`. Assuming no message modification, the responder is guaranteed to extract the exact same value for `Text1` that the initiator sent, ensuring both parties possess the same key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The protocol signs the data `Text1` with the private key `sk(A)` but does not encrypt it for confidentiality. An attacker can use the public key `pk(A)` to verify the signature, which reveals the plaintext content, including `Text1`.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not use ephemeral keys to establish a session key. The data `Text1` is sent inside a message `aenc{...}sk(A)`, which is functionally a signature. Its contents can be read by anyone with the public key `pk(A)`, so it is not confidential to begin with. Even if it were encrypted, its security would be directly and permanently tied to the long-term static key `sk(A)`. If an adversary records the session traffic and later learns this static key, they can decrypt the data.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol only provides unilateral authentication of A to B. The initiator A sends a message but receives no response, so A has no assurance that the peer B has participated in the protocol.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+<justification>The attacker's goal is to impersonate an honest sender (A) to a compromised recipient (B). To do this, the attacker must forge the message from A to B. This message is signed with the sender's private key, sk(A). According to the KCI model specified, the attacker has compromised the recipient's key, sk(B), but not the sender's key, sk(A). Since the attacker does not possess sk(A), they cannot create a valid signature. The compromised key sk(B) is not used in the message's construction, so it provides no advantage for this impersonation attack.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification>The protocol is not resistant because it does not provide confidentiality for the transmitted data (`Text1`). If `Text1` is used as a session key, an active adversary can mount an identity mis-binding attack as follows:
+
+1.  Honest party `A` initiates a session with `B`, sending a message containing a key `K` (`Text1` = `K`). The message is `M_A = aenc{...A...}sk(A) . aenc{...B, K...}sk(A)`. `A` believes it now shares key `K` with `B`.
+2.  The adversary `I` intercepts this message, preventing it from reaching `B`. Since the content of the signed message is public, the adversary learns the key `K`.
+3.  The adversary `I` then initiates a session with another honest party `C`, reusing the intercepted key `K`. `I` sends a valid message from itself: `M_I = aenc{...I...}sk(I) . aenc{...C, K...}sk(I)`.
+4.  `C` receives and validates the message from `I`, and accepts `K` as a key shared with `I`.
+
+The result is that two honest parties, `A` and `C`, possess the same session key `K`. However, `A` mistakenly believes it shares the key with `B` (who knows nothing of the session), while `C` believes it shares the key with the adversary `I`. This constitutes a successful identity mis-binding attack.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>An adversary can intercept the message from A to B and replay it at a later time. The message is a static, self-contained signed object. The recipient B has no way to distinguish the replayed message from an original one, as it will still have a valid signature. The nonce NA is intended to provide freshness, but in this one-pass protocol, its effectiveness relies entirely on the recipient B maintaining a state of all previously seen nonces, which is not enforced by the protocol itself. If B does not remember the nonce from the first time it received the message (e.g., after a restart), it will accept the replayed message as a new, valid message from A, violating the "at most once" principle.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a replay attack. An adversary can capture the message from A to B and replay it. The responder B has no mechanism to detect that the message is a replay, as it contains no fresh nonce from B or a timestamp that B can verify. B will therefore process the replayed message and create a second, distinct responder session based on the exact same handshake transcript as the first session. This violates the condition that for any given handshake transcript, there is at most one honest responder session.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+<justification>The message is signed with the sender's static private key, `sk(A)`. An adversary can test all known public keys to find the one, `pk(A)`, that successfully verifies the signature, thus revealing the sender's static identity. Additionally, the identities of both the sender `A` and the receiver `B` are included in the signed, but unencrypted, message content.

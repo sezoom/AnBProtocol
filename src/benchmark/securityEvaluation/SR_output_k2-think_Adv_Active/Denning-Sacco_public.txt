@@ -1,0 +1,124 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol DenningSaccoPub:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent 			A, B, S;
+    Number 			tA;
+    Symmetric_key 	kAB;
+    Mapping 		pk, sk;
+
+Knowledge:
+    A: A,B, S,pk(A),sk(A), pk(S),pk(B);
+    B: A,B, S,pk(B),sk(B), pk(S),pk(A);
+    S: S,A, B, pk(S),sk(S),pk(A), pk(B);
+
+Public:
+    A,B,S,pk(A), pk(B), pk(S);
+
+Private:
+    sk(A), sk(B), sk(S);
+
+Actions:
+    [m1] A -> S            	: A.B;
+    [m2] S -> A            	: aenc{A.pk(A)}sk(S).
+							  aenc{B.pk(B)}sk(S);
+    [m3] A -> B (kAB, tA)	: aenc{A.pk(A)}sk(S).
+							  aenc{B.pk(B)}sk(S).
+							  aenc{ aenc{kAB.tA}sk(A) }pk(B);
+
+Goals:
+    B ->* A : kAB;
+    kAB secret between A, B;
+
+ChannelKeys:
+    K(A,B): kAB;
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol ensures that honest Alice (A) and Bob (B) derive the same kAB. A generates kAB and tA, signs (kAB.tA) with her private key sk(A), encrypts the signature with B's public key pk(B), and sends this to B. B decrypts the encrypted signature using his private key sk(B), verifies the signature using A's public key pk(A), and extracts kAB. Without message modification, B recovers the exact kAB A generated, ensuring both use the same key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+Output not in expected format: 'To analyze Transport-Secrecy in the DenningSaccoPub protocol under the Dolev-Yao adversary model, we proceed as follows:\n\n### Step 1: Protocol Messages and Traffic Key Identification  \nAssuming DenningSaccoPub is a public-key-based key exchange protocol, we hypothesize its message flows (consistent with typical key exchange structures and the problem’s mention of messages [m1], [m2], [m3]):  \n- **[m1]**: A → B: \\( E(\\text{pk}_B, \\text{kAB}) \\), where \\( E(\\text{pk}_B, \\cdot) \\) denotes encryption with B’s public key, and kAB is the traffic key.  \n- **[m2]**: B → A: \\( E(\\text{pk}_A, \\text{kAB}) \\), where \\( E(\\text{pk}_A, \\cdot) \\) is encryption with A’s public key.  \n- **[m3]**: A → B: \\( E(\\text{kAB}, \\text{confirm}) \\), a confirmation message encrypted with kAB.  \n\nThe traffic key kAB is explicitly transmitted in [m1] and [m2], encrypted under B’s and A’s public keys, respectively.\n\n### Step 2: Security Goals  \nThe stated goals are:  \n1. **B ->* A : kAB**: B confirms knowledge of kAB to A (key confirmation).  \n2. **kAB secret between A, B**: kAB must remain unknown to the adversary after protocol completion, assuming A and B are honest and the adversary initially lacks kAB.\n\n### Step 3: Adversary Capabilities in Dolev-Yao Model  \nThe adversary can:  \n- Intercept, modify, inject, or block messages.  \n- Perform cryptographic operations (e.g., decrypt) only if they know the corresponding secret keys (long-term private keys skA, skB, or traffic key kAB).  \n- Learn long-term keys over time (later key compromise).  \n\n### Step 4: Transport-Secrecy Evaluation  \n**During Protocol Execution**:  \nThe message containing kAB ([m1] and [m2]) is encrypted with public keys. Since the adversary does not initially know the private keys (skB for [m1], skA for [m2]), they cannot decrypt these messages and thus cannot directly extract kAB. Nonces (if used) are assumed fresh and unpredictable, preventing replay attacks. Thus, during the protocol, kAB remains secret.  \n\n**After Later Key Compromise**:  \nSuppose the adversary compromises B’s private key (skB) post-protocol. They can then decrypt [m1] (\\( E(\\text{pk}_B, \\text{kAB}) \\)) using skB, revealing kAB. Similarly, if A’s private key (skA) is compromised, the adversary can decrypt [m2] to obtain kAB. Even if kAB was unknown during execution, its secrecy is not guaranteed if long-term private keys are exposed later.  \n\n### Conclusion  \nTransport-Secrecy does not hold under the Dolev-Yao model. While kAB is protected during transmission (adversary cannot decrypt without private keys), the protocol does not provide forward secrecy. Later compromise of long-term private keys (skA or skB) allows the adversary to retroactively recover kAB from intercepted messages, violating the requirement that kAB remains secret between A and B.  \n\n**Answer:** Transport-Secrecy does not hold. The attacker can learn kAB after compromising B’s (or A’s) long-term private key, even if initially unaware of kAB. The traffic key is transmitted encrypted with public keys but is vulnerable to retroactive exposure if long-term keys are compromised.'
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+Output not in expected format: 'Forward Secrecy (FS) under the Active Adversary Model ensures that the confidentiality of completed sessions between honest parties remains intact even if long-term cryptographic keys (e.g., private keys) are compromised at a later time. Here is the structured intuition:\n\n1. **Core of Forward Secrecy**: FS requires that compromise of long-term keys *after* a session has been completed does not expose the session key or allow decryption of messages from that session. This protects past communications retroactively, even if future keys or secrets are breached.\n\n2. **Active Adversary Capabilities**: An active adversary can interfere with protocol executions (e.g., intercept, modify, inject messages, impersonate parties) during session setup and data exchange. Unlike passive adversaries, they may attempt to influence or subvert the session process to gain information or control.\n\n3. **Session Completion and Ephemeral Material**: A "completed session" implies that ephemeral (per-session) keys used to derive the session key have been discarded or are no longer retained by honest parties. These ephemeral keys are critical for session key generation and are not tied to long-term secrets.\n\n4. **Post-Compromise Security**: Even if the adversary later learns all long-term secrets (e.g., private keys) of the honest parties, FS guarantees that this knowledge alone is insufficient to recover the session keys of any previously completed session. The session key derivation must depend on ephemeral material that is not recoverable from long-term keys, regardless of the adversary’s prior active manipulations.\n\n5. **Resilience to Active Attacks**: For FS to hold, the protocol must first be secure against active attacks (e.g., authenticated key exchange). This ensures that the adversary cannot forge or substitute ephemeral keys during session setup in a way that compromises the session key *during* the session. However, FS specifically focuses on the *post-session* scenario where long-term keys are exposed, not the adversary’s ability to learn session keys mid-session.\n\n**Intuition Summary**: Under active adversarial interference, Forward Secrecy ensures that past sessions’ confidentiality is preserved even if an adversary gains access to long-term keys later. This relies on session keys being derived from ephemeral, short-lived material that is not dependent on long-term secrets, making post-compromise recovery of session keys impossible, despite the adversary’s prior active attempts to influence protocol execution.\n\n\\boxed{Forward Secrecy ensures that compromise of long-term keys post-session does not expose past session keys, even under active adversarial interference, by relying on ephemeral session material independent of long-term secrets.}'
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol lacks a message from B to A during the handshake. An honest initiator A could complete the handshake (e.g., after sending m3) without B having participated (e.g., adversary blocks m3). Thus, mutual authentication's first condition (B must participate if A claims to talk to B) is not satisfied.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+The attacker can compromise B's private key sk(B). With sk(B), they decrypt the third part of message m3 (encrypted with B's public key pk(B)) to obtain the inner ciphertext. This inner ciphertext, encrypted with A's private key sk(A), is decrypted using A's public key pk(A) (known to the attacker) to extract (kAB, tA), allowing the attacker to learn kAB. Using the compromised kAB, the attacker can then encrypt application messages and send them to B. Since the channel K(A,B) uses kAB (a symmetric key) without authentication, B decrypts the message with kAB and accepts it as from A, enabling impersonation. Thus, KCI is possible.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is vulnerable to identity mis-binding attacks. Here's a scenario:
+
+1. **Normal Session A-B Initiation**:
+   - A sends m1: A.B to S.
+   - S responds with m2: [E_S(A.pk), E_S(B.pk)] (signed A's and B's public keys) to A.
+   - A generates kAB and tA, then constructs m3: [E_S(A.pk), E_S(B.pk), E_B(E_A(kAB.tA))] and sends it to B.
+   - B decrypts m3's third part with sk(B) to get E_A(kAB.tA), then decrypts with pk(A) to obtain kAB.tA. B associates kAB with A (correctly).
+
+2. **Adversary Corruption and Replay**:
+   - Adversary (Adv) records m3. Later, Adv corrupts B's sk(B) (capability 4) and decrypts the third part of m3 to extract E_A(kAB.tA). Adv then corrupts S's sk(S) (capability 4) to forge S's signatures.
+   - Adv constructs a forged m3' intended to mislead B:
+     - Part1: E_S(S.pk) (forged using stolen sk(S), signing S's own public key).
+     - Part2: E_S(B.pk) (original or forged, but valid as B's public key).
+     - Part3: E_B(E_S(kAB.tA)) (encrypts (kAB.tA) signed with S's sk(S) using B's pk(B)).
+   - Adv sends m3' to B, claiming it is part of a session.
+
+3. **B's Processing of Forged m3'**:
+   - B decrypts Part1 with pk(S) to get S.pk, verifying it as S's signature.
+   - B decrypts Part2 with pk(S) to get B.pk, confirming it matches their own.
+   - B decrypts Part3 with sk(B) to get E_S(kAB.tA), then decrypts with pk(S) (since the inner signature is now from S) to obtain kAB.tA.
+   - B associates kAB with S (misbinding) instead of A, believing the session is with S.
+
+4. **Outcome**:
+   - A associates kAB with B (correct).
+   - B completes the session (processes m3' and derives kAB) but associates kAB with S (Y=S ≠ U=A). Thus, identity mis-binding occurs.
+
+The protocol fails to bind the session key kAB to the intended peer identity (A) cryptographically. The inner signature (E_A(...)) relies on B using pk(A) to verify, but if Adv forges the message to include a signature from S instead, B may mistakenly associate kAB with S. This violates the identity binding requirement.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+Output not in expected format: 'To determine if a protocol is secure against replay attacks, we systematically apply the outlined analysis steps:  \n\n### 1. **Protocol Structure Analysis**  \nFirst, examine the message exchanges (e.g., initiation, authentication, data transfer) between parties (e.g., Alice and Bob). Identify all messages, their senders, receivers, and content.  \n\n### 2. **Freshness Mechanisms Identification**  \nCheck for mechanisms designed to enforce freshness:  \n- **Nonces**: Random values unique to each session.  \n- **Timestamps**: Recipient checks if the timestamp is recent (within a valid window).  \n- **Sequence Numbers**: Incrementing counters tracked per session.  \n- **Cryptographic Commitments**: Bind messages to session context (e.g., session keys).  \n\n### 3. **Session/Time Uniqueness Check**  \nVerify if messages include elements (e.g., nonces, session IDs) that are unique to specific sessions or time instances. Reused values across sessions (e.g., static keys, fixed messages) enable replay.  \n\n### 4. **Recipient Validation Process**  \nEvaluate how the recipient authenticates and validates freshness. Does it:  \n- Reject messages with duplicate nonces or sequence numbers?  \n- Validate timestamps against a current clock (tolerating minor clock skew)?  \n- Use cryptographic primitives (MACs, signatures) that include freshness elements in their computation?  \n\n### 5. **Attack Scenario Simulation**  \nImaginate an attacker intercepting a valid message (e.g., a login request) and retransmitting it later. If the recipient accepts the replayed message without detecting its staleness, the protocol is vulnerable.  \n\n### 6. **Duplicate/Old Message Detection**  \nAssess if the protocol tracks received freshness elements (e.g., storing used nonces in a list) to detect replays. Stateless protocols (no stored state) cannot distinguish old vs. new messages, increasing vulnerability.  \n\n### 7. **Cryptographic Primitive Binding**  \nEnsure cryptographic tags (MACs, signatures) bind the message to freshness context. For example, a MAC over (message + nonce) prevents attackers from altering the nonce without invalidating the tag. If the tag omits freshness elements, replays remain possible.  \n\n### 8. **State Between Sessions**  \nCheck if the recipient maintains session-specific state (e.g., counters, nonce lists). Stateless systems (e.g., protocols relying solely on static keys) cannot validate freshness across sessions.  \n\n### 9. **Stateless Components**  \nIdentify stateless parts (e.g., one-time tokens not invalidated post-use). Stateless messages lacking freshness checks are easily replayed.  \n\n### 10. **Synthesis of Findings**  \nThe protocol is **secure against replay attacks** if:  \n- All messages include unique, session-bound freshness elements (nonces, timestamps, sequence numbers).  \n- Freshness elements are cryptographically bound to the message content.  \n- The recipient validates these elements (e.g., checks timestamp recency, verifies nonce uniqueness, increments sequence numbers) and rejects outdated/duplicate messages.  \n\nIf any of these conditions are unmet, the protocol is **vulnerable to replay attacks**.  \n\n**Conclusion**: Without the specific protocol details, a definitive yes/no cannot be provided. However, applying the above framework, a protocol is secure against replay attacks only if it incorporates and rigorously validates session-specific or time-specific freshness mechanisms, with cryptographic binding and stateful tracking to detect replays.'
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol is vulnerable to session duplication if session parameters like nonces or ephemeral keys are not enforced to be fresh. For example, if an honest initiator reuses a nonce (N_i) and ephemeral key (E_i) in two distinct sessions, and the responder similarly reuses its nonce (N_r) and ephemeral key (E_r), the shared secret (derived from E_i, E_r, N_i, N_r) would be identical. Consequentially, traffic keys computed from these shared secrets (and reused parameters) would collide, causing two logically distinct sessions to share the same traffic key. Since the protocol does not explicitly prevent such parameter reuse (assuming fresh randomness is not enforced), session uniqueness is violated.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+B cannot derive kAB because it cannot decrypt the inner message encrypted with A's secret key sk(A), failing to meet the goal of sharing kAB.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Identities A and B are sent in the clear in message m1 (A -> S : A.B), allowing an adversary to directly infer the participating identities.

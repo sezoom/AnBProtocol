@@ -1,0 +1,109 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol CR:
+
+Declarations:
+    aenc/2;
+    h/1;
+
+Types:
+    Agent 		C, R;
+    Number 		n;
+    Function 	h;
+    Mapping 	pk;
+
+Knowledge:
+    C: C,R,pk(C),sk(C),pk(R);
+    R: C,R,pk(R),sk(R),pk(C);
+
+Public:
+    pk(C), pk(R);
+
+Private:
+    sk(C), sk(C);
+
+Actions:
+    [cr1] C -> R (n) : aenc{n}pk(R);
+    [cr2] R -> C     : h(n);
+
+Goals:
+    /* Goals that hold */
+    n secret between C, R;
+    h(n) secret between C,R;
+    R ->* C : h(n);
+
+
+ChannelKeys:
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+The responder’s transport key depends on n, but the initiator never learns n (it is only sent encrypted under pk(R) and never returned in the clear or under a key known to C), and h(n) is not used as a shared key in the model. Therefore, they cannot derive and use the same key on both sides from this run.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning: (not provided)
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not have Forward Secrecy. The client sends `n` encrypted under the responder’s long‑term public key `pk(R)`. If, after the session, the adversary learns `sk(R)` (as allowed by the model), they can decrypt the recorded ciphertext `aenc{n}pk(R)` and recover `n`, and then compute `h(n)`. Since past application data (here essentially `n` and `h(n)`) can be reconstructed from recorded traffic with the compromised long‑term key, the protocol fails Forward Secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Condition (1) fails: C never authenticates R in the handshake. The only message from C is `aenc{n}pk(R)`, which any adversary can forward or replay to R without being R. C has no evidence that the peer who decrypts `n` and later sends `h(n)` is actually R, since `h` is an unkeyed function and not tied to R’s identity or key.
+
+no  
+Condition (2) fails: the response `h(n)` is just a bare hash, not a MAC or signature bound to B (R). An active adversary who learns `n` (e.g., by compromising `sk(R)` later and then computing `h(n)` or by acting as R in another run) can inject `h(n)` and make it appear as if it came from B on that channel, violating the requirement that only B could have intentionally sent it.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+The protocol is not KCI‑secure. If the recipient R’s long‑term private key sk(R) is compromised, the adversary can decrypt any aenc{n}pk(R), learn n, then compute and send h(n) to R while pretending to be any client C. Since R authenticates only by checking that it receives the correct h(n) for some decrypted n (and not who produced it), the attacker can impersonate any honest peer to R once sk(R) is known.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+Key/traffic value is effectively `h(n)`, derived only from the nonce `n` that is encrypted to `pk(R)`. The protocol never authenticates or binds the peer’s identity into the exchanged values. An active adversary can relay and re-route ciphertexts so that two different honest parties accept the same `h(n)` but each associates it with a different identity (because nothing in the messages or key derivation ties `n` or `h(n)` to specific identities/roles), so the protocol is not resistant to identity mis-binding / UKS attacks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The responder R will accept the same encrypted nonce `aenc{n}pk(R)` multiple times if it is replayed, since there is no session identifier, timestamp, or other freshness mechanism bound to `n`. Thus, a recorded [cr1] can be replayed, causing R to process it again as if it were fresh.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol is vulnerable to session merging / duplication because it has no session identifier or fresh key-derivation step beyond the single nonce n, and h(n) directly serves as the “traffic key” or final value.
+
+- Session parameters: The only fresh parameter is the nonce n chosen by C in [cr1]. There are no explicit session IDs or ephemeral keys. For any run, the “traffic key” (or final agreed secret) is effectively h(n), a deterministic function of n.
+
+- Traffic key computation: The traffic key is just h(n). If the same n is reused across runs, then the traffic key is identical.
+
+- Attack / scenario:
+  1. C starts an initiator session S1: generates nonce n₀ (fresh once), sends aenc{n₀}pk(R) to R, and will accept h(n₀) as the final value.
+  2. Later, C (incorrectly or due to adversarial replay) starts another initiator session S2 but reuses the same nonce n₀ instead of generating a new one, sending again aenc{n₀}pk(R).
+  3. R, upon receiving each ciphertext, treats them as separate sessions (e.g., different local session handles or different time of reception), decrypts to obtain n₀ both times, and responds with h(n₀) in both sessions.
+  4. Both responder sessions on R’s side (S1_R and S2_R) end with the same traffic key h(n₀) and identical handshake transcript: [cr1] aenc{n₀}pk(R); [cr2] h(n₀).
+
+These are logically distinct sessions (they are started at different times and processed as different local state instances) but share the same transcript and traffic key. Since the model places no constraint that C must choose a fresh n per session beyond idealized “freshness”, and since an active adversary can replay aenc{n₀}pk(R) to force R to spawn multiple responder sessions on the same n₀, the protocol does not ensure that each honest session has a unique traffic key or unique handshake transcript.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The client’s final transcript is only `aenc{n}pk(R); h(n)` while the responder’s is just `aenc{n}pk(R)`. They do not share the same final session transcript, so the condition “whenever two sessions have the same final transcript, they share the same view and derive the same keys” is not met.
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning: (not provided)

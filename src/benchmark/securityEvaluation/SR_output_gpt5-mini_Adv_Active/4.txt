@@ -1,0 +1,113 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol Four:
+
+Declarations:
+    g/0;
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number x, y, N1, N2;
+
+Knowledge:
+    A: A,B, g();
+    B: A,B,g();
+
+Public:
+    g(),A,B;
+
+Private:
+
+Actions:
+    [m1] A -> B (x, N1) : g()^x . N1;
+    [m2] B -> A (y, N2) : g()^y . senc{N1}(g()^x)^y . N2;
+    [m3] A -> B         : senc{N2}(g()^y)^x;
+
+Goals:
+    A ->* B : N1
+    B ->* A : N2
+    (g()^x)^y secret between A,B;
+
+ChannelKeys:
+    K(B,A) = (g()^x)^y;
+    K(A,B) = (g()^y)^x;
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both sides derive the Diffie–Hellman secret: B uses (g^x)^y and A uses (g^y)^x to protect nonces; by exponentiation (g^x)^y = g^{xy} = (g^y)^x, so with honest parties and no message modification they obtain the same transport key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+Messages: m1 A->B: g()^x, N1; m2 B->A: g()^y, senc{N1}[(g()^x)^y], N2; m3 A->B: senc{N2}[(g()^y)^x]. Traffic (session) key = (g()^x)^y = (g^y)^x. Transport-Secrecy fails because N1 is sent in the clear in m1 (attacker on the network immediately learns N1). (Although N2 is protected by the DH-derived key which the attacker cannot derive from g()^x and g()^y under the Dolev–Yao model, that does not save the protocol-wide secrecy requirement because N1 is exposed.)
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol sends the application nonces in clear: m1 carries N1 plaintext and m2 carries N2 plaintext. An active Dolev–Yao adversary controlling the network can learn those values during the run regardless of any later key compromise. (Even though the exchanged ciphertexts use the DH secret (g^x)^y, that secrecy is irrelevant because the cleartexts were already exposed.) Hence forward secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+An active attacker can impersonate B to A without B participating. Attack: intercept m1 = (g^x, N1), choose y*, send to A m2' = (g^{y*}, senc{N1}_{(g^x)^{y*}}, N2'). A will decrypt senc{N1}_{(g^x)^{y*}} (it can compute (g^{y*})^x = (g^x)^{y*}) and accept, then send m3 = senc{N2'}_{(g^{y*})^x}. B never participated. Thus the first mutual-authentication requirement fails. Similarly, because an attacker can compute the same session key from g^x and a chosen y, the attacker can inject or forge plaintexts on the established channel (so the second requirement also fails).
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: yes
+Reasoning: (not provided)
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+Attack (I = active adversary). The protocol never binds identities into the DH key confirmation tokens, so an attacker can relay/forward and spoof sender labels to cause two honest parties to share the same DH key while having different views of who the peer is.
+
+Concrete trace (A and B honest, I adversary):
+1. A -> I (intended for B): m1 = (g^x, N1)
+2. I -> B (I forges sender = A): m1' = (g^x, N1)  [B believes this came from A]
+3. B -> I (intended for A): m2 = (g^y, senc{N1}_{(g^x)^y}, N2)
+4. I -> A (I forges sender = I): m2' = (g^y, senc{N1}_{(g^x)^y}, N2)  [A believes this came from I]
+5. A -> I (intended for the sender of m2'): m3 = senc{N2}_{(g^y)^x}
+6. I -> B (I forges sender = A): m3' = senc{N2}_{(g^y)^x}  [B believes this came from A]
+
+Why both accept:
+- A computes K = (g^y)^x from received g^y and her x, decrypts senc{N1}_{K} and sees N1 matches, so A completes the protocol and associates the session with the party that sent m2' (I).
+- B computes K = (g^x)^y from received g^x and his y, decrypts senc{N2}_{K} and sees N2 matches, so B completes the protocol and associates the session with the party it believed sent m1' (A).
+
+Result: both A and B hold the same traffic key K = (g^x)^y, but A thinks the peer is I while B thinks the peer is A (identity mis-binding). The protocol therefore is not resistant to UKS/identity mis-binding.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol’s first message (g()^x, N1) is unauthenticated and not bound to any session identifier or timestamp. An active attacker can record A’s m1 = (g()^x, N1) from one run and replay it later to B; B cannot tell it is stale and will accept it as a new session initiation (responding with m2). Because m1 can be replayed and accepted again, the protocol does not satisfy replay resistance.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+If the initiator ever reuses its ephemeral exponent/nonce pair (x, N1) across two distinct runs (or an adversary replays B's m2 into a second run where A reused x,N1), two different initiator sessions will accept the same responder message and compute the same DH key (g^x)^y. Concretely:
+
+1) Honest A runs session s1: sends m1 = (g^x, N1) to B.  
+2) Honest B (fresh y) replies m2 = (g^y, senc{N1}_{(g^x)^y}, N2). Adversary records m2.  
+3) Later A (starting a distinct session s2) reuses the same x and N1 and sends m1' = (g^x, N1). The adversary replays the recorded m2 to A as if it were B's response to s2.  
+4) A in s2 decrypts senc{N1}_{(g^x)^y} with its computed key (g^y)^x = (g^x)^y, sees N1 matches, and completes the run by sending m3. Both s1 and s2 end with the identical traffic key (g^x)^y and identical handshake transcript, yet are distinct sessions (different logical runs/timestamps/session identifiers).
+
+The protocol does not bind the DH values/nonces to unique session identifiers or prevent reuse/replay of the responder message, so session merging/duplication is possible.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol never binds identities/roles into the authenticated key material or ciphertexts (the DH values and encrypted nonces do not include who they are for), so an active attacker can relay/replay and re-target messages (unknown-key-share / MitM style). Thus two sessions can end up with the same transcript while the parties have different views of who they are talking to (and the attacker can cause the derived session associations/keys to be misattributed).
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The protocol contains no mechanism to hide identities: A and B are public, messages carry clear ephemeral DH values and nonces (no encrypted identity fields), and there are no signatures/certificates or encryption protecting or obfuscating which long‑term principals are involved. The actions are explicitly A->B and B->A (and network metadata would reveal the endpoints), so an eavesdropper can determine the participating identities.

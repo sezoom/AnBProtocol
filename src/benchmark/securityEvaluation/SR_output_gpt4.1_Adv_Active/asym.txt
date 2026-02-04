@@ -1,0 +1,91 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 0
+Goals violated (no)    : 10
+Success rate           : 0.0% yes / 100.0% no
+========================================
+
+Protocol Asym:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B;
+    Number n;
+    Mapping pk,sk;
+
+Knowledge:
+    A: A,B,  pk(A), sk(A), pk(B);
+    B : B,A, pk(B),sk(B),pk(A);
+
+Public:
+    A,B, pk(B), pk(A);
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [a1] A -> B (n) : aenc{ n }sk(A);
+
+Goals:
+    B -> A: n;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+The protocol does not guarantee correctness: the responder (B) learns n only if it can decrypt aenc{ n }sk(A), but with aenc/2 as asymmetric encryption, only A (the sender) can decrypt with sk(A), not B. Thus, B cannot recover n and the parties do not share the same key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+<justification> The message n is sent as aenc{ n }sk(A), i.e., encrypted with A's private key (sk(A)), which is public-key encryption but using the private key as the encryption key. Anyone with pk(A) (which is public) can decrypt this message and learn n. Since the attacker knows pk(A), they can decrypt and learn n even if they do not know sk(A). Therefore, Transport-Secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not have Forward Secrecy because the session key (here, the nonce n) is encrypted only with A's long-term private key (sk(A)). If the adversary learns sk(A) after the session ends, they can decrypt previously recorded ciphertexts (aenc{ n }sk(A)) and recover n. Thus, past session data is not protected if long-term keys are compromised after the fact.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>  
+The protocol does not satisfy mutual authentication. The message from A to B is aenc{ n }sk(A), which is asymmetric encryption with A's private key (i.e., a signature), but there is no message from B to A. B can verify that the message came from A, but A has no evidence that B received or processed the message. An active adversary could intercept the message and A would not know. Thus, A cannot be sure that B participated in the handshake, violating the first condition of mutual authentication.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises sk(B) (the recipient's private key), they can decrypt any message sent to B, but cannot forge messages as A to B, since the protocol only allows A to send a message encrypted under sk(A) (which only A knows). However, if the protocol were reversed (B sends to A), then compromising sk(A) would allow impersonation. In this protocol, compromising sk(B) does not allow the attacker to impersonate A to B, but it does allow full decryption of messages to B. However, the attacker cannot make B accept a message as if it was sent by A unless they also compromise sk(A). Thus, the protocol is not vulnerable to KCI in the sense of impersonating a peer to the compromised recipient, but it does not provide forward secrecy or confidentiality if the recipient's key is compromised.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is not resistant to identity mis-binding / UKS attacks.
+
+<justification>  
+Session keys are derived solely from the nonce n, which is sent as aenc{n}sk(A). There is no explicit binding of the peer's identity or role to the session key. An active adversary can intercept the message from A to B, and replay or relay it to another party C, or even back to A, causing two honest parties to accept the same key n but associate it with different peer identities. For example, the adversary can relay aenc{n}sk(A) to B and to C, so both B and C accept n as the session key, each believing it is shared with A, but A only sent it once. Thus, the protocol is vulnerable to UKS/identity mis-binding attacks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol is not secure against replay attacks because the message from A to B ("aenc{ n }sk(A)") does not include any session-specific data or freshness indicator (such as a timestamp or unique session identifier). An attacker can record this message and replay it to B, who will accept the same nonce n again, violating the requirement that any protocol message may be accepted at most once by a given recipient.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol does not satisfy Session Uniqueness. The only session parameter is the nonce n, which is chosen by A. If A reuses the same n in two different initiator sessions, both sessions will produce the same ciphertext (aenc{n}sk(A)), leading to identical handshake transcripts and traffic keys (if any are derived from n). Thus, two logically distinct initiator sessions can share the same transcript and traffic key if n is reused. The protocol lacks explicit session identifiers or guarantees of nonce uniqueness, making it vulnerable to session merging/duplication.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol does not satisfy channel binding because the session transcript (the encrypted nonce) does not uniquely bind the peer identities or roles. An active adversary could replay or inject messages, and different sessions could have the same transcript (same encrypted nonce) without guaranteeing that both parties agree on each other's identities, roles, or session state. Thus, two sessions with the same transcript might not share the same view of the session or derive the same keys.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The ciphertext aenc{ n }sk(A) is an asymmetric encryption under A's private key (i.e., a signature). Anyone seeing the message can verify it was created by A using pk(A), so A's identity is revealed to any observer. Thus, static identity is not hidden.

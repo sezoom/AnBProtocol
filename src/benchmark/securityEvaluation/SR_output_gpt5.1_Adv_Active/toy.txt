@@ -1,0 +1,106 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol Simple-Nonce-KDF:
+
+Declarations:
+    senc/2;
+    kdf/2;
+
+Types:
+    Agent A,B;
+    Number NA,NB;
+    Data tagACK;
+    Function kdf;
+
+Knowledge:
+    A:  A, B;
+    B  : A, B;
+
+Public:
+A,B;
+Private:
+
+Actions:
+    [step1] A -> B (NA) : NA;
+    [step2] B   -> A (NB): NB;
+    [step3] A -> B       : senc{ tagACK }kdf(NA, NB);
+
+Goals:
+
+
+ChannelKeys:
+    K(A,B): kdf(NA,NB);
+    K(B,A): kdf(NA,NB);
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+The protocol never authenticates that NA and NB come from the intended peer; an active attacker can run separate sessions with A and B, choosing/relaying nonces so that A and B complete handshakes but derive different kdf(NA,NB) values. Thus, correctness (same key on both honest sides) is not guaranteed.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic key is kdf(NA,NB). The transport messages are:
+- NA in step1 (sent in clear)
+- NB in step2 (sent in clear)
+- senc{tagACK}kdf(NA,NB) in step3 (sent under the traffic key)
+
+The adversary initially does not know kdf(NA,NB), but since both NA and NB are sent unprotected over the network, the active Dolev–Yao adversary learns NA and NB from steps 1 and 2 and can compute kdf(NA,NB). Thus the attacker learns the traffic key and can decrypt senc{tagACK}kdf(NA,NB), violating Transport-Secrecy.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The session key is `kdf(NA, NB)` and depends only on the nonces NA, NB, which are sent in clear on the network (step1 and step2). A Dolev–Yao adversary records NA and NB during the run, and after the session can compute `kdf(NA, NB)` directly from this public information, without needing any long‑term or static keys. Thus, once the session is over, the adversary can reconstruct the session key and decrypt the application data, violating Forward Secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+(1) fails: A’s “peer identity” is just the name B with no cryptographic binding to B’s actions. An active adversary can run step 2 with A (sending some NB) without being B or using any key tied to B, yet A will complete the handshake believing it talked to B.
+
+no  
+(2) fails: The channel key kdf(NA,NB) is derived only from public nonces and not from identities or long‑term keys, and the protocol never authenticates B as the sender of the ACK. Any party (including the adversary) that chose NB in step 2 can compute kdf(NA,NB) and send senc{tagACK}kdf(NA,NB); A will accept it as from B even if B never sent it.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+The protocol is not KCI‑secure: if an adversary compromises the recipient’s long-term key (here effectively the channel key kdf(NA,NB)), they can compute or reuse this key and then send valid `senc{tagACK}kdf(NA,NB)` messages, making the compromised recipient accept them as if they came from any honest peer.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The key kdf(NA,NB) depends only on fresh nonces and not on identities or roles. An active adversary can run two parallel sessions, relaying NA and NB between honest parties U and V, while presenting different claimed peer identities on each side. Both U and V compute the same traffic key kdf(NA,NB) and accept, but U believes the peer is X and V believes the peer is Y, with X ≠ V or Y ≠ U. Thus the protocol is vulnerable to identity mis-binding / UKS attacks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+Attacker can record a complete run A–B (capturing NA, NB, and senc{tagACK}kdf(NA,NB)), then later impersonate either party and replay the same NA and NB so that the same kdf(NA,NB) is derived again and the same ciphertext is accepted as fresh in a new session. The protocol lacks any explicit session identifier or mechanism to prevent reuse of the same nonces across sessions, so messages can be accepted more than once.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+Two different sessions can end with the same traffic key and same transcript because the protocol’s randomness is entirely in NA and NB, and there is no binding to a session identifier or roles beyond those nonces. If A (or B) ever reuses the same nonce value in two logically distinct sessions (e.g., due to RNG failure, reboot restoring state, or protocol-level reuse), then:
+
+- Session 1: A sends NA₁, B replies with NB₁, key = kdf(NA₁, NB₁).
+- Session 2: A again sends the same NA₁, and B again uses the same NB₁ (for example, if B’s nonce is also reused or determined deterministically per NA).
+
+Both sessions produce identical transcript:
+  (NA₁, NB₁, senc{tagACK}_kdf(NA₁,NB₁))
+and thus identical traffic key kdf(NA₁, NB₁), yet they are logically distinct protocol runs from the honest party’s perspective (started at different times / for different higher-level purposes). Therefore, the protocol does not guarantee session uniqueness under the Dolev–Yao model when nonce reuse is allowed, and the model itself does not enforce nonce freshness strong enough to rule this out.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+Two different sessions can end with the same transcript (same NA and NB values) if an active adversary replays previously seen nonces, causing both parties to derive the same kdf(NA,NB) while having different intended peer/session contexts. Thus the final transcript does not uniquely bind to a single session view.
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning: (not provided)

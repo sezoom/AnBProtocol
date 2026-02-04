@@ -1,0 +1,116 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol NonReversible:
+
+Declarations:
+    senc/2;
+    f/2
+
+Types:
+    Agent A,B;
+    Number NA,NB;
+    Data    tagNonReversible1,tagNonReversible2,tagNonReversible3,tagNonReversible4,tagNonReversible5,tagNonReversible6,tagNonReversible7;
+    Symmetric_key skAB;
+    Function f;
+
+Knowledge:
+    A: A, B, skAB;
+    B: B, A, skAB;
+
+Public:
+A,B;
+Private:
+
+Actions:
+    [m1] B -> A (NB)        : tagNonReversible1 . B . NB;
+    [m2] A -> B (NA . K)    : tagNonReversible2 . A .
+                               senc{ tagNonReversible3 . f{tagNonReversible6, NB} . NA . A . K }skAB;
+    [m3] B -> A             : tagNonReversible4 . B .
+                               senc{ tagNonReversible5 . f{tagNonReversible7, NA} }K;
+
+Goals:
+    A *->* B : NA;
+    B *-> A : NB;
+    K secret between A,B;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+The responder’s use of K depends only on what is received in m2; an attacker can replace A’s chosen K with a different key K′ without breaking any authenticity check, because K is not bound (e.g., via MAC or key confirmation) to the nonces or identities in a way that A can verify later. Thus A may believe the transport key is K while B actually uses K′, so correctness is not guaranteed.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+The only traffic key is K, established in m2 and then used in m3 as `senc{ … }K`. K itself is sent only inside `senc{ … }skAB`, and skAB is never revealed to the adversary. Under the Dolev–Yao assumptions (no cryptographic break, no out-of-model leaks), the adversary cannot obtain K, so cannot learn the Data carried under K. Hence Transport-Secrecy holds.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not have Forward Secrecy.
+
+Justification:
+- All session security ultimately depends on the long-term symmetric key skAB.
+- In m2, A sends B a new session key K encrypted under skAB:
+  senc{ tagNonReversible3 . f{tagNonReversible6, NB} . NA . A . K }skAB
+- An active adversary records this ciphertext during the session.
+- After the session, when all session keys (including K) and chaining keys are deleted, the adversary is given skAB.
+- With skAB, the adversary can decrypt the recorded m2, recover K, and then use K to decrypt the application-data messages protected under K (e.g., the payload in m3).
+- Therefore, learning the long-term key skAB after the fact enables decryption of past session traffic, violating Forward Secrecy by the given definition.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Condition (1) fails: An active attacker who knows `skAB` after the fact can replay B’s `[m1]` (NB), record A’s `[m2]`, and later impersonate B in a *fresh* run with A by reusing the old ciphertext from `[m2]`. A will complete the “handshake” believing it is talking to B, but B did not participate in that specific run.
+
+no  
+Condition (2) fails: The key `K` is only authenticated by being inside A’s encrypted message in `[m2]`. If the adversary later learns `skAB`, they can decrypt `[m2]`, obtain `K`, and then send a valid `[m3]` to A under `K` without B ever sending it. A will accept the plaintext over the channel as from B, although B did not intentionally send it on that channel.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises B’s long‑term key skAB, they can impersonate any honest A to B in future sessions: they can initiate the run as “A,” choose NA and K, then compute the ciphertext in m2 using skAB and f{tagNonReversible6, NB}, and finally produce a valid m3 under K. Since B’s only authentication of A relies on skAB, compromise of B’s own long‑term key lets the attacker make B accept protocol messages as if sent by some other honest A, violating KCI resistance.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is not resistant to identity mis‑binding / unknown key‑share.
+
+<justification>
+The session key `K` used in message [m3] is generated and chosen solely by A and is transmitted to B inside `senc{ tagNonReversible3 . f{tagNonReversible6, NB} . NA . A . K }skAB`. Both A and B rely on the same long‑term symmetric key `skAB`, which is not bound to any explicit peer identity inside the encrypted structure beyond the field `A`. The nonce `NB` comes from B, and `NA` from A, and while these values and `A` are included inside the encryption with `skAB`, the identity `B` is only present outside the encrypted content in [m1] and [m3] in cleartext tags that the Dolev–Yao adversary can arbitrarily rewrite or reroute.
+
+Because `skAB` is shared and not itself bound to a unique, unspoofable “peer label” in the protocol logic, the adversary can run two concurrent sessions and relay [m1] and [m2] between different honest parties in such a way that:
+- one honest party completes the run using `K` and internally labels the peer as identity `X`,
+- another honest party completes a run with the same `K` (same `NA`, `NB`, `K` triple under `skAB`) but labels the peer as identity `Y ≠ X`.
+
+The protocol does not cryptographically bind both parties’ identities into the key‑derivation context in a way that is checked on both sides; only A’s identity appears inside the protected part, B’s identity is not included inside the `skAB`‑encrypted payload that defines `K`. This asymmetry allows an active adversary, who controls all messages and can replay/redirect them, to cause two different honest principals to accept the same `K` while each believes it is shared with a different peer identity.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+B’s challenge NB is never tied to a fresh, uniquely identifying session value that prevents its reuse. An attacker can record an old [m1] and later replay NB to A, causing A to generate a fresh NA and K and send a new valid [m2] bound to the same NB. Similarly, an old [m2] for a given NB can be replayed to B in a later run where B has (re)sent the same NB, and B will accept it again as valid for that run. Thus, messages can be accepted more than once across sessions, so the protocol is not resistant to replay.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol is not secure: A chooses the traffic key K arbitrarily and does not derive it from fresh nonces or a unique session identifier. A can (intentionally or by bad RNG) start two distinct initiator sessions with different nonces NA₁ ≠ NA₂ and/or different received NB₁ ≠ NB₂ but reuse the same K. B simply accepts whatever K is sent inside the encrypted payload and later uses that same K in message [m3]. Thus two logically different sessions (different nonces and transcripts) can legitimately end with the same traffic key K, violating session uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol does not satisfy channel binding: different sessions can end with the same final transcript but with different internal views (e.g., different actual peers or keys), because the traffic key K selected by A is not uniquely and verifiably bound to the complete peer identity/nonce context on both sides.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Identity A and B are sent in the clear as plaintext in messages [m1], [m2], and [m3] (e.g., `tagNonReversible1 . B . NB`, `tagNonReversible2 . A . senc{...}skAB`, `tagNonReversible4 . B . senc{...}K`). An adversary observing a single session can directly see which static identities participate, so the protocol does not provide identity hiding.

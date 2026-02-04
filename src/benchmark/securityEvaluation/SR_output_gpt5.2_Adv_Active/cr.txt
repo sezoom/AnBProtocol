@@ -1,0 +1,103 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol CR:
+
+Declarations:
+    aenc/2;
+    h/1;
+
+Types:
+    Agent 		C, R;
+    Number 		n;
+    Function 	h;
+    Mapping 	pk;
+
+Knowledge:
+    C: C,R,pk(C),sk(C),pk(R);
+    R: C,R,pk(R),sk(R),pk(C);
+
+Public:
+    pk(C), pk(R);
+
+Private:
+    sk(C), sk(C);
+
+Actions:
+    [cr1] C -> R (n) : aenc{n}pk(R);
+    [cr2] R -> C     : h(n);
+
+Goals:
+    /* Goals that hold */
+    n secret between C, R;
+    h(n) secret between C,R;
+    R ->* C : h(n);
+
+
+ChannelKeys:
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+There is no key agreement/derivation step: both sides never compute or confirm a shared “transport data key” (only C chooses n and R returns h(n)). Correctness in the sense of both parties using the same session/transport key is therefore not guaranteed/expressed by the protocol (and there are no PSKs here).
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The transport message in CR is `[cr1] aenc{n}pk(R)` (type Data) and `[cr2] h(n)` (also Data). There is no channel traffic key in this protocol: confidentiality is provided only by public‑key encryption under `pk(R)`. Under the active Dolev–Yao adversary, the attacker can intercept `[cr1]` and later (after the fact) corrupt/learn `sk(R)`, then decrypt the recorded ciphertext to recover `n`, and compute `h(n)`. Therefore Transport-Secrecy (as stated with “attacker does not initially know the traffic key”) does not hold for runs where post-compromise of the relevant decryption key is allowed.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+After the session, the adversary learns all static private keys, including \(sk(R)\). Since the only confidentiality protection for the session secret \(n\) is the encryption \(aenc\{n\}_{pk(R)}\), the adversary can decrypt the recorded first message using \(sk(R)\) and recover \(n\). Once \(n\) is recovered, they can compute \(h(n)\) as well (hash is public). Therefore previously recorded application data (here \(n\) and \(h(n)\)) can be reconstructed after long‑term key compromise, so Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+R is not authenticated: anyone can send `aenc{n}pk(R)` to R (no signature/MAC or initiator identity binding), learn `n` by choosing it, and thus compute/send `h(n)` to C. So an honest C can complete the handshake believing it talked to R even though R did not participate (adversary can impersonate R), violating mutual authentication.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: yes
+Reasoning: (not provided)
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+Protocol CR derives the session/traffic key as `h(n)` where `n` is chosen by `C` and sent as `aenc{n}pk(R)`; the key is not bound to the parties’ identities/roles. An active adversary can mount an unknown key-share by relaying messages so that `C` completes believing the peer is `I` (the adversary), while `R` completes believing the peer is `C`, yet both share the same key `h(n)`:
+
+Trace:
+1. `C -> I : aenc{n}pk(R)`  (C intends to talk to I, but uses pk(R) supplied by I as “I’s key”)
+2. `I -> R : aenc{n}pk(R)`  (forward unchanged)
+3. `R -> I : h(n)`
+4. `I -> C : h(n)`          (forward unchanged)
+
+Both accept because `R` can decrypt and compute `h(n)`, and `C` only checks it receives `h(n)` corresponding to its `n`; neither message authenticates/binds the peer identity, so `C` associates the key with `I` while `R` associates it with `C`.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+R’s response `h(n)` is a deterministic function of `n` and contains no session identifier, nonce from C, timestamp, or state to ensure single-use; an active adversary can record a valid `h(n)` from one run and later replay it to C, who will accept it again as `[cr2]` in a new session (violating “accepted at most once”).
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol has only one session parameter, the nonce n chosen by C; there are no responder nonces/ephemeral keys/session IDs, and the “traffic key” (if taken as the sole session keying material) is effectively n (and/or h(n)) derived only from n. An active adversary can replay the same first message aenc{n}pk(R) to R twice, causing two distinct honest responder sessions (two separate invocations of [cr2]) with identical handshake transcript (same aenc{n}pk(R) received and same h(n) sent) and identical traffic key material (same n and h(n)) in both sessions. This yields session duplication/merging, so Session Uniqueness fails.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The final transcript can be identical while the parties’ views differ: an active attacker can replay `aenc{n}pk(R)` from an earlier run to R (so R responds with the same `h(n)`), while C is not participating in that run (or is in a different run). Thus two sessions can have the same message transcript but not share the same peer identities/roles/state, violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+R’s static identity/key is revealed because the first message is `aenc{n}pk(R)`: the recipient public key `pk(R)` is sent in the clear (as part of the ciphertext header/addressing), so an eavesdropper can infer which static long-term key/identity is participating.

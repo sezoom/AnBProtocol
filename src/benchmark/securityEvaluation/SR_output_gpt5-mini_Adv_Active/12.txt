@@ -1,0 +1,141 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol Twelve:
+
+Declarations:
+    senc/2;
+    h/1;
+
+Types:
+    Agent A,B,C;
+    Number N1,N2;
+    Symmetric_key Ka,Kb,Kf;
+    Function h;
+
+Knowledge:
+    A: A, B, C, Ka;
+    B: A, B, C, Kb;
+    C: A, B, Ka, Kb;
+
+Public:
+
+Private:
+    Ka, Kb;
+
+Actions:
+    [m1] A -> C : A . B;
+    [m2] C -> A (Kf): senc{Kf}Ka . senc{Kf}Kb ;
+    [m3] A -> B : senc{Kf}Kb;
+    [m4] B -> A (N2): senc{N2}Kf;
+    [m5] A -> B (N1): senc{N1}Kf;
+    [m6] B -> A : senc{h(N1)}Kf;
+
+Goals:
+    A ->* C : (Kf);
+    B ->* C : (Kf);
+    A ->* B : (Kf, N1);
+    N2 secret between A,B;
+    N1 secret between A,B;
+    kf secret between A,B,C;
+
+ChannelKeys:
+    K(A,B) : Kf;
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+C generates Kf and sends senc{Kf}Ka and senc{Kf}Kb to A (m2). A decrypts the first with Ka to obtain Kf and forwards the second intact to B (m3). B decrypts that with Kb and obtains the same Kf. If messages are not modified and both parties are honest, A and B therefore end up with the identical transport key Kf.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+Traffic key = Kf. Transported messages between A and B are m3–m6 (m3 carries senc{Kf}Kb; m4 = senc{N2}Kf; m5 = senc{N1}Kf; m6 = senc{h(N1)}Kf). While an active attacker who does not initially know Kf cannot decrypt the on‑the‑wire payloads, Kf itself is carried (inside m3) encrypted under B's long‑term key Kb. If the attacker later corrupts/learns Kb (or Ka via m2), they can decrypt the recorded senc{Kf}Kb to recover Kf and then decrypt the recorded transport traffic (m4–m6) to obtain N1,N2, etc. Thus Transport‑Secrecy does not hold under the stated active adversary (with after‑the‑fact key compromise).
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+Kf is delivered encrypted under long-term keys Ka and Kb (messages m2/m3). If the adversary later learns the static/pre-shared keys (Ka or Kb), they can decrypt the stored ciphertext senc{Kf}Kb (or senc{Kf}Ka), recover Kf, and then decrypt all recorded application messages (m4–m6). Thus the protocol does not provide forward secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+An active attacker can replay or re-use previously observed server blobs and session ciphertexts (and/or exploit later disclosure of long-term keys) to make an honest party complete a run without the peer participating in that run, and to inject plaintexts accepted as from the peer:
+
+- Replay of C->A: an attacker who recorded (senc{Kf}Ka . senc{Kf}Kb) from a past session can later replay senc{Kf}Ka to A and senc{Kf}Kb to B so both obtain the same Kf even though B did not take part in the new run; the attacker can then replay/forward subsequent ciphertexts so A completes a handshake claiming to talk to B while B did not participate in that handshake (violates the first mutual-auth requirement).
+- Forging/Replay on the established channel: because there is no binding of messages to a unique session or sequence numbers, an attacker who learns or reuses a valid Kf (e.g. by replaying server blobs or after later compromise of Kb/Ka) can inject or replay ciphertexts under Kf; A may decrypt and accept plaintexts as from B even though B did not intentionally send them on that channel (violates the second requirement).
+
+Therefore the protocol does not satisfy the mutual authentication conditions.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the recipient's long-term key is compromised (e.g. A's Ka), the attacker can decrypt C's m2 (senc{Kf}Ka) to learn Kf. With Kf the attacker can forge any ciphertexts under Kf (for example send senc{N2}Kf to A) and A will accept them as if from B because message origin is only protected by possession of Kf. Hence an attacker who learns the recipient's long-term key can impersonate peers to that recipient.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+Trace (adversary = I, honest parties A,B,C):
+
+1. A -> C : A . B                                     (m1)
+2. C -> A : senc{Kf}Ka , senc{Kf}Kb                    (m2)
+   (A decrypts senc{Kf}Ka and learns Kf; adversary captures the second ciphertext eB = senc{Kf}Kb)
+3. A -> B : eB = senc{Kf}Kb                            (m3)
+   (adversary intercepts this and instead forwards eB to C, pretending it came from A)
+4. I -> C (pretending A) : senc{Kf}Kb
+   C decrypts with Kb, learns Kf, and now acts in the role of B:
+5. C -> A : senc{N2}Kf                                  (m4, acting as B)
+6. A -> B : senc{N1}Kf                                  (m5)
+   (adversary intercepts and forwards this to C)
+7. I -> C (pretending A) : senc{N1}Kf
+   C decrypts, computes h(N1) and replies:
+8. C -> A : senc{h(N1)}Kf                               (m6)
+
+Result: A and C complete the exchange and share the same session key Kf. A believes the peer for that Kf is B (because A originally requested A.B and sent m3 to B), while C believes the peer is A (it received the ciphertext and engaged as B). B never participated. The protocol messages do not cryptographically bind Kf to the intended peer identity inside the ciphertexts, so an active network attacker can redirect the B-bound ciphertext to another honest party to produce an unknown-key-share. Therefore the protocol is not resistant to identity mis-binding / UKS.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+An active attacker can record an honest run (m2: C->A = senc{Kf}Ka . senc{Kf}Kb, m3: A->B = senc{Kf}Kb, and the subsequent encrypted nonce messages) and later replay those ciphertexts. For example, replaying m2 to A and m3 to B makes both parties accept the same old Kf as a fresh session key; they then accept the recorded nonce messages (m4–m6) again. There is no freshness binding (no timestamps/ids or prior nonces protecting the transported Kf), so ciphertexts can be replayed and accepted without the attacker knowing any long‑term keys. This violates the "accept at most once" requirement.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+Justification (concise):
+
+- Session parameters and generation:
+  - Kf: generated by C (intended fresh per request) and delivered as two ciphertexts: senc{Kf}Ka and senc{Kf}Kb. Nothing in the protocol binds Kf to a unique nonce or session identifier visible to A or B; m1 is the constant pair "A.B".
+  - N1: fresh nonce chosen by A (m5).
+  - N2: fresh nonce chosen by B (m4).
+  - Traffic key for A↔B is exactly Kf as sent by C and forwarded by A (m3).
+
+- How traffic keys are computed:
+  - There is no key derivation: Kf is chosen by C and used directly as the traffic key. A receives Kf by decrypting senc{Kf}Ka; B obtains Kf by decrypting senc{Kf}Kb after A forwards that ciphertext (m3).
+
+- Concrete attack (replay causing duplicate sessions):
+  1. Honest run 1: A -> C (m1). C chooses Kf and sends to A: (senc{Kf}Ka . senc{Kf}Kb) (m2). A decrypts the first part, forwards the second to B: m3 = senc{Kf}Kb. B decrypts m3, obtains Kf, starts responder session S1 and generates fresh N2_1, sends senc{N2_1}Kf to A (m4_1). A replies with senc{N1_1}Kf (m5_1), etc.
+  2. Adversary records the ciphertext m3 = senc{Kf}Kb from step 1.
+  3. Later, adversary replays the recorded m3 to B as if it were a new incoming message. B (honest) decrypts it (knows Kb), obtains the same Kf, and starts a new responder session S2. B generates a fresh N2_2 ≠ N2_1 for this new session and sends senc{N2_2}Kf to A (m4_2). The rest of the exchange proceeds (A decrypts with Kf).
+  4. Now B has two distinct honest responder sessions S1 and S2 that both use the same traffic key Kf. They are genuinely distinct: they were started at different times, B generated different fresh nonces N2_1 vs N2_2, and each session leads to different subsequent messages (different N2, possibly different N1, different timestamps). Yet the same Kf was used in both.
+
+- Why this violates Session Uniqueness:
+  - The protocol allows replay of the ciphertext intended for B (senc{Kf}Kb). Since Kf is reused when that ciphertext is replayed and no unique session binding is present, an honest responder can be fooled into starting multiple distinct sessions that share the same traffic key. The handshake material that establishes the key (the ciphertext senc{Kf}Kb) is identical across the sessions, so the uniqueness properties (per-key uniqueness and per-handshake-transcript uniqueness) are violated.
+
+Therefore the protocol is vulnerable to session merging/duplication (not session-unique).
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol does not bind the session/key material to identities or freshness: C sends only senc{Kf}Ka and senc{Kf}Kb (the plaintext is just Kf), and the forwarded blob senc{Kf}Kb (m3) carries no A/B identifiers or nonces. An adversary can replay or relay a recorded senc{Kf}Kb to B (or forward a different instance) so B sees the same final transcript but its peer/role view differs (it may be talking to the attacker rather than the original A) — therefore identical transcripts do not guarantee identical views/keys.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+A reveals both static identities in the clear in m1 (A -> C : A . B), so an eavesdropper of that session learns which long‑term principals are involved. (m3 also directly targets B.) Hence Identity Hiding is violated.

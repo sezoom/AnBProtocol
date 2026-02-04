@@ -1,0 +1,91 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol ISO_twopass_mutual_symm:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number NA,NB;
+    Data    Text1,Text2,Text3,tag,tagITMS1,tagITMS2;
+    Symmetric_key skAB;
+
+Knowledge:
+    A : A, B, skAB;
+    B : A, B, skAB;
+
+
+Public:
+    A,B;
+Private:
+    skAB;
+
+Actions:
+    [m1] A -> B (NA) : senc{ tagITMS1 . NA . B . Text1 . tag }skAB;
+    [m2] B -> A (NB) : senc{ tagITMS2 . NB . A . Text3 }skAB;
+
+Goals:
+    B ->* A : Text3;
+    A ->* B : Text1;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both messages are encrypted using the pre-shared symmetric key skAB, which is known to both honest A and B. For the handshake to complete without modification, A must successfully decrypt B's message (m2) using skAB, and B must successfully decrypt A's message (m1) using skAB. This requires that both parties use the same skAB, ensuring the transport data key (implicitly skAB here) is identical on both sides.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+Output not in expected format: 'The secrecy condition outlined under the active adversary model can be formally interpreted as follows: \n\nIn any execution (run) of the protocol where:  \n1. Both endpoints of the communication channel behave honestly (i.e., they strictly follow the protocol specifications),  \n2. A message classified as "Data" or any term explicitly defined as "private" is transmitted over the channel, and  \n3. The adversary (attacker) begins the run without knowledge of the traffic key (used to protect the message),  \n\n**No active adversarial behavior**—including intercepting, modifying, injecting, replaying, or otherwise manipulating messages—**can enable the adversary to learn the content of the private message** with non-negligible probability. This holds even if the adversary interacts extensively with the channel during the run.  \n\nIn other words, the confidentiality of the Data or private message remains preserved under active attacks, provided the honest endpoints correctly establish and use the traffic key, and the adversary starts without knowledge of this key. Secrecy here is defined relative to the adversary’s initial ignorance of the traffic key and their full active capabilities, ensuring that the message content remains hidden from observation or inference.  \n\nThis aligns with cryptographic principles where confidentiality must withstand not just passive eavesdropping but also active interference, maintaining that private information is not exposed unless the adversary somehow acquires the traffic key (which is excluded by the third condition).  \n\n\\boxed{The secrecy condition ensures that an active adversary, lacking initial knowledge of the traffic key and observing/modifying honest endpoints\' private Data messages, cannot learn the message content with non-negligible probability.}'
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+Output not in expected format: "The protocol ISO_twopass_mutual_symm **does not** provide Forward Secrecy. Here's the justification:\n\n### Key Analysis of Forward Secrecy Requirement  \nForward Secrecy (FS) mandates that even if an adversary later learns all static/pre-shared keys (e.g., skAB), they cannot decrypt past application data (Text1, Text3). This requires that the encryption of application data relies on ephemeral, session-specific keys that are discarded after the session, rather than static keys.\n\n### Protocol Behavior  \n- The protocol uses a static pre-shared symmetric key `skAB` for encrypting **all messages**, including those carrying application data (Text1, Text3).  \n- While session keys and chaining keys are deleted post-session, the static key `skAB` is not deleted and remains intact.  \n- The problem explicitly states that the adversary later learns `skAB` (along with all static/pre-shared keys).  \n\n### Implication of Static Key Compromise  \nSince Text1 and Text3 are encrypted using `senc{...}skAB` (i.e., directly with the static key `skAB`), once the adversary obtains `skAB` after the session, they can trivially decrypt these encrypted messages. The deletion of ephemeral session/chaining keys is irrelevant here because the critical key (`skAB`) used to protect the application data is static and retained.  \n\n### Conclusion  \nThe encryption of application data depends entirely on the static pre-shared key `skAB`, which is not ephemeral and is eventually exposed to the adversary. Thus, the protocol fails to meet the Forward Secrecy requirement.  \n\n**Answer:** No, Forward Secrecy does not hold for ISO_twopass_mutual_symm."
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol uses symmetric encryption (senc) with a shared key skAB but does not include explicit authentication of the sender in the message content. An adversary who later corrupts skAB (capability 4) can encrypt forged messages (e.g., modifying tagITMS2, NB, or Text3) and inject them as m2. When A decrypts this forged message, it would accept Text3 (or the forged version) over the established channel, claiming it is from B, even though B did not intentionally send it. This violates the second mutual authentication condition.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+The protocol uses symmetric encryption (senc) with the shared key skAB but does not include the sender's identity in the encrypted payload of either message. For message [m1], the encrypted content is tagITMS1 . NA . B . Text1 . tag, which lacks A's identifier. For message [m2], the encrypted content is tagITMS2 . NB . A . Text3, which lacks B's identifier. An attacker compromising skAB (the long-term key of a recipient like B) can forge messages (e.g., [m1] with arbitrary Text1') encrypted with skAB and send them to B. Since B cannot verify the sender's identity (A) from the decrypted content (no A is included), B will accept the forged message as legitimate, enabling the attacker to impersonate A to B. Thus, the protocol fails to resist KCI.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol uses the static symmetric key skAB, but does not include the sender's identity in the encrypted message content. An adversary could intercept message m1 (A->B), decrypt it (if they later learn skAB), modify the intended receiver from B to another identity X, re-encrypt, and forward it to B. B decrypts and sees the intended receiver is X (not B), ignoring the message. However, if the adversary instead forges a message m1' with intended receiver A (instead of B), and sends it to A, A might decrypt and process it, associating skAB with a different peer (X) even though the message was not intended for them. But under the model's assumptions, honest parties only process messages intended for them. More critically, the protocol lacks explicit sender identity verification in encrypted messages. For example, B decrypts m1 but cannot confirm the sender is A (only that it uses skAB). If another honest party (unintended) somehow possessed skAB (violating privacy), B might associate skAB with that party instead of A. Though the model assumes skAB is private to A and B, the protocol's design does not explicitly bind the key to the sender's identity, enabling potential mis-association if key knowledge is compromised (even if out-of-model, the lack of binding makes it vulnerable). Thus, the protocol is not resistant.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol lacks anti-replay mechanisms. Messages m1 and m2 are encrypted with the shared key skAB but do not include unique per-session nonces that are checked for freshness by the recipients. An adversary can intercept and replay m1 to B; B, unable to detect the replay (as there is no stored nonce NA to verify uniqueness), will decrypt and process the replayed message, leading to B accepting it again in a new session. Similarly, m2 can be replayed to A, which would also be accepted. Thus, the protocol does not prevent replay attacks.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+Output not in expected format: 'To analyze session uniqueness, we consider a hypothetical protocol where session parameters (nonces, ephemeral keys) may not be strictly enforced to use fresh randomness. \n\n1. **Session Parameters**: Suppose the protocol requires initiators (I) and responders (R) to generate nonces (N_I, N_R) and ephemeral keys (E_I, E_R). If nonces or ephemeral keys are not generated with fresh randomness (e.g., due to a flawed RNG), an honest party might reuse these values across sessions. \n\n2. **Traffic Key Computation**: Assume traffic keys (K) are derived via a KDF using N_I, N_R, E_I, E_R, and the shared secret Z (from ECDHE). If the KDF does not sufficiently bind all parameters or if parameters are reused, K could collide.\n\n3. **Attack Scenario**: An honest initiator I starts two distinct sessions with the same responder R. In both sessions:\n   - Session 1: I generates N_I1 (nonce) and E_I1 (ephemeral public key, from e_sk1). R generates N_R1 and E_R1 (from s_sk1). Z1 = ECDH(e_sk1, s_sk1), K1 = KDF(N_I1||N_R1||E_I1||E_R1, Z1).\n   - Session 2: Due to a RNG failure, I reuses N_I1 and e_sk1 (so E_I1 again). R, also with a RNG failure, reuses N_R1 and s_sk1 (so E_R1 again). Z2 = ECDH(e_sk1, s_sk1) = Z1. The inputs to the KDF (N_I1||N_R1||E_I1||E_R1) and Z2 are identical to Session 1. Thus, K2 = K1.\n\n4. **Distinct Sessions**: These are distinct as they are initiated at different times with intent for separate communication, despite sharing parameters due to RNG issues. The protocol does not prevent such reuse, leading to identical traffic keys.\n\nThe protocol is vulnerable to session duplication as honest parties can accidentally reuse session parameters, resulting in the same traffic key for distinct sessions.\n\n<no>\nIf the protocol does not enforce fresh randomness for session parameters (nonces, ephemeral keys), an honest initiator could start two distinct sessions where nonces and ephemeral keys are reused (e.g., due to RNG flaws). This leads to the same shared secret Z and identical inputs to the KDF, resulting in the same traffic key for both sessions, violating Session Uniqueness.</no>'
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+Output not in expected format: 'To determine if the protocol satisfies Channel Binding, we analyze it using the provided insights:\n\n1. **Protocol Analysis**: Assume the protocol in question is a basic password-based authentication over a TCP connection without explicit channel-specific data handling.  \n2. **Channel-Specific Data in Crypto Operations**: The protocol does not include endpoint identifiers (IP, port), session keys, or handshake messages in cryptographic computations (e.g., signatures or MACs). Authentication relies solely on static credentials (e.g., passwords) without channel context.  \n3. **Authentication Binding to Channel**: Authentication steps (e.g., password transmission) are not tied to the current communication channel’s parameters. This allows an adversary to intercept credentials and relay them across different channels.  \n4. **MITM Relaying Risk**: An active adversary could redirect the client to a fake server, capture the password, and relay it to the legitimate server. Since no channel-specific data is bound to the authentication, the server cannot detect the relaying.  \n5. **Adversary Model**: The adversary is assumed to be active, capable of intercepting, modifying, and redirecting connections. Without channel binding, such attacks succeed.  \n\nGiven the absence of channel-specific data in cryptographic operations and the lack of binding authentication to the channel context, the protocol does not prevent MITM relaying across different channels.  \n\n\\boxed{No}'
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+static identities are sent in the clear or encoded in certificates that are transmitted openly, allowing adversaries to identify users.

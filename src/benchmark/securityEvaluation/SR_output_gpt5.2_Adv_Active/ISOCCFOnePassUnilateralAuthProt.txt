@@ -1,0 +1,92 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol ISO_onepass_CCF:
+
+Declarations:
+    mac/2;
+
+Types:
+    Agent A,B;
+    Number NA;
+    Data    Text1,Text2,tagISO_onepass_CCF1,tagISO_onepass_CCF2;
+    Function mac;
+    Symmetric_key skAB;
+
+Knowledge:
+    A: A, B, skAB;
+    B: B, A, skAB;
+
+Public:
+    A,B;
+Private:
+    skAB;
+Actions:
+    [m1] A -> B (NA) : tagISO_onepass_CCF1 . NA . B . Text2 .
+                  mac{tagISO_onepass_CCF2. NA. B. Text1}skAB . Text1;
+
+Goals:
+    B ->* A : NA. B . Text1;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both parties already share the same pre-shared key `skAB`, and the only key-dependent computation in the handshake is `mac{tagISO_onepass_CCF2 . NA . B . Text1}skAB`, which B verifies using the same `skAB`. With no message modification and both honest, the values (including `NA`, `B`, `Text1`) are received as sent, so both sides base any derived/implicit transport data key on identical inputs and the same PSK, hence they end up with the same key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The only transport message is **m1**: `tagISO_onepass_CCF1 . NA . B . Text2 . mac{tagISO_onepass_CCF2. NA. B. Text1}skAB . Text1`.  
+The (only) traffic key is the shared symmetric key **skAB** (used as the MAC key).
+
+Transport‑Secrecy does not hold because **Text1 (typed Data)** is sent in the clear as the last field of `m1`, and `NA, B, Text2` are also sent in the clear. Even if the attacker does not initially know `skAB`, they can still read `Text1` directly from the transmitted message without breaking any cryptography.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The only protection for the session data is the MAC key `skAB`, which is a long‑term pre‑shared symmetric key and is not replaced/derived from an ephemeral Diffie–Hellman (or other fresh secret) in the run. Under the model, after the session ends the adversary learns `skAB`; with that key they can validate/compute the MAC and thereby recover/authenticate the previously recorded `Text1`/`Text2` contents (which are sent in clear in `m1` anyway). Since past application data confidentiality depends on a long‑term key that is later revealed, the protocol does not provide forward secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+B has no way to authenticate the sender of `[m1]`: the MAC is computed over `tagISO_onepass_CCF2. NA. B. Text1` but `Text2` (which is transmitted before the MAC) is not covered by the MAC. An active adversary can intercept `[m1]`, replace `Text2` with any value, and forward it; B will accept while the delivered plaintext differs from what A intentionally sent, violating the second mutual-authentication condition.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Because the attacker who compromises **B’s long‑term key skAB** can compute a valid `mac{tagISO_onepass_CCF2 . NA . B . Text1}skAB` and send `[m1]` directly to **B**, choosing any `NA` and `Text1`. Since the message contains no contribution from A that B can verify without already trusting `skAB`, **B will accept the run as if it came from A**, so KCI impersonation to the compromised recipient is possible.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol uses a pre-shared symmetric key `skAB` directly as the (only) traffic/session key; there is no key derivation that binds the key to both parties’ identities/roles. The single message authenticates only `NA` and `B` under `skAB` (the MAC input is `tag2·NA·B·Text1`), and does not include the claimed sender identity `A`. Thus an attacker can mount a UKS by reusing the same shared key across different identity pairs (or by having two different principals share the same symmetric key value) and relaying `A`’s message to another peer `C` who also holds that same key: `A -> I -> C : tag1·NA·B·Text2·MAC_sk(tag2·NA·B·Text1)·Text1`. `C` verifies the MAC with its local key, accepts, and associates the session key with peer `A` (or with the role “initiator”), while `A` associates the same key with peer `B`; the key is the same but the peer identities differ because the sender identity is not cryptographically bound in the authenticated data.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+B has no freshness check beyond the received `NA`, which is chosen by A and is not bound to a unique session at B (no B-generated nonce, timestamp, sequence number, or cache of seen `(NA, mac)` values). An attacker can record a valid `[m1]` from A to B and later replay the exact message; since the MAC verifies under `skAB`, B will accept it again, violating “accepted at most once by a given recipient.”
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol has no session key derivation at all (the only “traffic key” is the long-term shared key `skAB`), so every run uses the same traffic key. Thus an honest initiator can start two distinct sessions with fresh nonces `NA1 ≠ NA2` but both “end” with the same traffic key `skAB` (and similarly for the responder). This violates the “at most one honest session per traffic key” part of Session Uniqueness, enabling session merging/duplication by key reuse.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The final transcript contains `Text2` in clear but the MAC covers only `tagISO_onepass_CCF2 . NA . B . Text1`. An active adversary can modify `Text2` in transit without affecting the MAC, so two sessions can have different views/relevant state (different `Text2`) while having the same authenticated part and deriving the same keys/accepting `NA.B.Text1`. This violates channel binding (transcript not fully bound to the session view).
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+B’s static identity is sent in the clear in message m1 (`... NA . B . Text2 ...`), so an eavesdropper can directly infer which long-term identity is participating; identity hiding is violated.

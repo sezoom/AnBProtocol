@@ -1,0 +1,99 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 7
+Goals violated (no)    : 3
+Success rate           : 70.0% yes / 30.0% no
+========================================
+
+Protocol eleven:
+
+Declarations:
+    aenc/2;
+    senc/2;
+    h/1;
+    g/0;
+
+Types:
+    Agent A,B;
+    Number na,nb,N;
+    Function h;
+    Mapping pk
+
+Knowledge:
+    A : A, B, pk(A), sk(A), pk(B), g();
+    B : A, B, pk(A), pk(B), sk(B), g();
+
+
+Public:
+    pk(A), pk(B), g();
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [msg1] A -> B (na)        : aenc{ g()^na . A . pk(A) }sk(A) . pk(A).g()^na;
+    [msg2] B -> A (N, nb)     : aenc{ N . g()^nb . B . pk(B) }pk(A);
+    [msg3] A -> B             : senc{ h(N) }(g()^(nb*na));
+    [msg4] B -> A             : aenc{ g()^(na*nb) }sk(B);
+
+Goals:
+    B -> A : (A, B, g^na, g^nb, g^(na*nb), N);
+    A -> B : (A, B, g^na, g^nb, g^(na*nb), N);
+
+    N secret between A,B;
+    g^(nb*na) secret between A,B;
+    g^(na*nb) secret between A,B;
+
+ChannelKeys:
+    K(A,B) : g^(nb*na);
+    K(B,A) : g^(na*nb)
+end
+
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol is based on an authenticated Diffie-Hellman key exchange. Alice computes the shared key as `(g^nb)^na` and Bob computes it as `(g^na)^nb`. Due to the mathematical property of exponentiation, `(g^nb)^na` is always equal to `(g^na)^nb`. Therefore, both parties derive the exact same key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The fourth message, `aenc{ g()^(na*nb) }sk(B)`, is an encryption of the traffic key `g()^(na*nb)` with B's private key `sk(B)`. An attacker can use the corresponding public key `pk(B)` to decrypt this message and recover the traffic key.
+
+---3: Forward Secrecy ---
+Result: yes
+Reasoning:
+The session key `K = g^(na*nb)` is derived from ephemeral nonces `na` and `nb`. After the session, the adversary compromises the static private key `sk(A)`. Using `sk(A)`, the adversary can decrypt the recorded `msg2` to learn the ephemeral public key `g^nb`. The adversary already knows the other ephemeral public key `g^na` from `msg1`. However, computing the session key `g^(na*nb)` from the public values `g^na` and `g^nb` requires solving the Computational Diffie-Hellman (CDH) problem. Since the adversary cannot break ideal cryptography, they cannot compute the session key and thus cannot decrypt the application data from `msg3`.
+
+---4: Mutual Authentication ---
+Result: yes
+Reasoning: (not provided)
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: yes
+Reasoning:
+<justification>The protocol is secure against this Key Compromise Impersonation attack. To impersonate the honest party `A` to the compromised recipient `B`, the attacker must initiate the protocol by sending the first message. This message requires a digital signature created with `A`'s private key, `sk(A)`, binding `A`'s identity to the fresh Diffie-Hellman share `g^na`. Since the attacker has only compromised `B`'s key (`sk(B)`) and does not know `sk(A)`, they cannot forge this initial message and therefore cannot successfully impersonate `A`.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>An attacker can record message 1, `aenc{ g()^na . A . pk(A) }sk(A) . pk(A).g()^na`, from a completed session between A and B. The attacker can then replay this message to B at a later time. Since message 1 does not contain any nonce or timestamp to ensure its freshness, B will accept it as a valid, new session initiation from A. B will then generate its own fresh nonces (`nb`, `N`) and continue the protocol, causing A to unknowingly reuse its old nonce `na` in a new session context. This violates the principle that a message should be accepted at most once.
+
+---8: Session Uniqueness ---
+Result: yes
+Reasoning: (not provided)
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The initiator's static public key, pk(A), is sent in the clear in the first message.

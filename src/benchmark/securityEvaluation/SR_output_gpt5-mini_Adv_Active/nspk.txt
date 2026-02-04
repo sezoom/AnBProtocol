@@ -1,0 +1,153 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol nspk:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B;
+    Number Na,Nb;
+    Data    tagNSPK1,tagNSPK2,tagNSPK3;
+    Mapping pk,sk
+
+Knowledge:
+    A: A, B, pk(A), sk(A), pk(B);
+    B: B, A, pk(B), sk(B), pk(A);
+
+Public:
+    A,B,pk(A), pk(B);
+
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [nspk1] A -> B (Na) : aenc{ tagNSPK1 . Na . A }pk(B);
+    [nspk2] B -> A (Nb) : aenc{ tagNSPK2 . Na . Nb }pk(A);
+    [nspk3] A -> B      : aenc{ tagNSPK3 . Nb }pk(B);
+
+Goals:
+    Na secret between A,B;
+    Nb secret between A,B;
+    A -> B : Na.Nb;
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Justification:
+As written the protocol exchanges Na (in message 1) and Nb (in message 2) and message 3 confirms Nb to B. If an honest A and an honest B complete the handshake with no message modification, A has Na and Nb and B has Na and Nb. Therefore any transport key computed as a deterministic function of (Na,Nb) (e.g. K = h(Na, Nb)) will be identical on both sides. (The protocol does not show an explicit key-derivation step, so equality holds only under the assumption that both parties apply the same deterministic function to the same nonces. Under active attacks the protocol is not secure — but the question restricts to completions without message modification.)
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+Messages: 
+- M1 = aenc{tagNSPK1 . Na . A}pk(B) (A -> B)
+- M2 = aenc{tagNSPK2 . Na . Nb}pk(A) (B -> A)
+- M3 = aenc{tagNSPK3 . Nb}pk(B) (A -> B)
+
+Traffic keys: the private keys sk(B) (protecting A->B traffic) and sk(A) (protecting B->A traffic).
+
+Reasoning: Na and Nb only appear inside public‑key ciphertexts encrypted under the intended recipient's public key (pk(B) or pk(A)). The adversary does not initially know sk(A) or sk(B), so by the Dolev–Yao assumptions they cannot decrypt those ciphertexts or derive Na/Nb from them. (The well‑known NSPK replay/impersonation attack breaks authentication but does not give the intruder access to the nonces.) If, however, a private key (sk(A) or sk(B)) is compromised later, an attacker who recorded the ciphertexts can decrypt them — secrecy depends on the long‑term keys remaining secret.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+An active Dolev–Yao adversary can record the three encrypted messages during the run. By the stated post-session compromise assumption the adversary later learns the static private keys sk(A) and sk(B). With those keys they can decrypt the recorded ciphertexts:
+- decrypt aenc{tagNSPK1.Na.A}pk(B) with sk(B) to obtain Na;
+- decrypt aenc{tagNSPK2.Na.Nb}pk(A) with sk(A) to obtain Nb (and Na);
+- (or decrypt aenc{tagNSPK3.Nb}pk(B) with sk(B) to obtain Nb).
+Because learning the static private keys lets the adversary recover the session nonces/cleartext, the protocol does not provide forward secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+An active intruder I can perform the standard Lowe attack on NSPK by interleaving two sessions:
+
+1. A -> I (intercepted): aenc{tagNSPK1 . Na . A}pk(B)
+2. I -> B: aenc{tagNSPK1 . Na . A}pk(B)   (I starts a session with B, pretending to be A)
+3. B -> A: aenc{tagNSPK2 . Na . Nb}pk(A)   (reply from B intended for A)
+4. I -> A: aenc{tagNSPK2 . Na . Nb}pk(A)   (I forwards B’s reply into the session with A)
+5. A -> B: aenc{tagNSPK3 . Nb}pk(B)        (A replies; I forwards to B)
+
+Result: A completes the protocol believing she talked to B, but the messages A saw were mediated by I and B never participated in A’s session (B participated in a different session with I). Thus the mutual-authentication condition is violated (and likewise A may accept a plaintext claimed from B that B did not intentionally send to A on that channel).
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Justification:
+If the attacker knows sk(B) they can mount the standard NSPK impersonation (Lowe) flow and make B accept A:
+
+1. Attacker -> B: aenc{tagNSPK1 . Na1 . A}pk(B). B decrypts and replies
+2. B -> A: C = aenc{tagNSPK2 . Na1 . Nb}pk(A). Attacker intercepts C.
+3. Attacker -> A: forward C (pretend to be B). A decrypts and replies
+4. A -> B: M = aenc{tagNSPK3 . Nb}pk(B). Attacker intercepts and, because they have sk(B), decrypts M to learn Nb.
+5. Attacker -> B: aenc{tagNSPK3 . Nb}pk(B). B accepts, believing the messages came from A.
+
+Thus with only B’s long-term private key compromised the attacker can impersonate A to B — the authentication goal fails.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol derives the session/traffic key only from the nonces (Na, Nb) exchanged (no binding of identities/roles into the key material or the later messages). An active intruder I can exploit that to cause two honest parties A and B to end up with the same (Na,Nb) pair while A and B have different beliefs about who they are talking to.
+
+Concrete trace (I is the attacker; sk(I) known to I):
+
+1. A -> I : aenc{tagNSPK1 . Na . A}pk(I)         (A initiates a session addressed to I)
+2. I -> B : aenc{tagNSPK1 . Na . A}pk(B)         (I re-encrypts the same plaintext to B, so B thinks A initiated)
+3. B -> A : aenc{tagNSPK2 . Na . Nb}pk(A)        (B follows the protocol and sends the response encrypted to A's public key; I intercepts this ciphertext)
+4. I -> A : aenc{tagNSPK2 . Na . Nb}pk(A)        (I forwards the unchanged ciphertext to A)
+5. A -> I : aenc{tagNSPK3 . Nb}pk(I)            (A decrypts step 4, gets Nb, and replies to the party she thinks she contacted — I)
+6. I -> B : aenc{tagNSPK3 . Nb}pk(B)            (I decrypts step 5 and forwards the final message to B)
+
+Result and why both accept:
+- A decrypts step 4, sees Na (matching her Na) and Nb, and completes the protocol believing her peer is I (she addressed the first message to I).
+- B sees the initial message in step 2 claiming to be from A, participates and on receiving step 6 (appearing to come from A) completes the protocol believing his peer is A.
+- Both hold the same Na and Nb and therefore derive the same traffic key, but A associates the key with identity I while B associates it with identity A. Thus A’s view of the peer identity differs from the actual honest peer B (identity mis-binding).
+
+Therefore the protocol is not resistant to identity mis-binding / UKS attacks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+An active intruder I can replay recorded messages to make an honest recipient accept them in a fresh session (the classic Lowe attack on NSPK). Sketch attack (tags omitted for brevity):
+
+1. A -> B (intercepted by I): C1 = aenc{tagNSPK1 . Na . A}pk(B)
+2. I -> B (replay C1): aenc{tagNSPK1 . Na . A}pk(B)
+3. B -> A (sent to A but intercepted by I): C2 = aenc{tagNSPK2 . Na . Nb}pk(A)
+4. I -> A (forward C2): aenc{tagNSPK2 . Na . Nb}pk(A)
+5. A -> B (responds with): C3 = aenc{tagNSPK3 . Nb}pk(B)
+6. I -> B (forward C3): aenc{tagNSPK3 . Nb}pk(B)
+
+B completes a session believing it talked to A (Na,Nb exchanged), although messages were replayed/relayed by the intruder. The protocol lacks binding of identities to the nonce in the exchanged messages, so recorded messages can be replayed to cause acceptance. Thus it is not resistant to replay/impersonation.
+
+---8: Session Uniqueness ---
+Result: yes
+Reasoning: (not provided)
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+Attack (Lowe man-in-the-middle): let I be the adversary.
+1) A -> I  : aenc{tagNSPK1 . Na . A}pk(I)  (I intercepts A’s first message)
+2) I -> B  : aenc{tagNSPK1 . Na . A}pk(B)  (I forwards it to B, impersonating A)
+3) B -> I  : aenc{tagNSPK2 . Na . Nb}pk(A)  (B replies, believing it talks to A)
+4) I -> A  : aenc{tagNSPK2 . Na . Nb}pk(A)  (I forwards B’s reply to A)
+5) A -> I  : aenc{tagNSPK3 . Nb}pk(I)
+6) I -> B  : aenc{tagNSPK3 . Nb}pk(B)
+
+Outcome: A finishes a session thinking its peer is I; B finishes a session thinking its peer is A. The transcript values (Na, Nb and the tagged message contents) are the same, but the two sessions have different peer-views and keys from each party’s perspective. The second message does not bind the responder’s identity, enabling this replay/relay attack — hence channel binding is not satisfied.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The protocol explicitly uses public keys pk(A), pk(B) as the encryption targets (aenc{...}pk(B), aenc{...}pk(A)), and those public keys are public. An eavesdropper can therefore see which long‑term public key each ciphertext is encrypted for (messages 1 and 3 → pk(B); message 2 → pk(A)), thus learning which static identities participate. (Message 1 even contains A inside the encrypted payload, but visibility of the recipient public keys is already enough to break Identity Hiding.)

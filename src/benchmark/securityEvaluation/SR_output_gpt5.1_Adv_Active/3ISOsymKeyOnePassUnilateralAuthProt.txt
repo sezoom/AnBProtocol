@@ -1,0 +1,104 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol: ISO_onepass_symm # Verified & Certified
+
+# Note that this protocol has a trivial replay attack.  We thus
+# specify only weak authentication as goal (not considering replay).
+# The FP-module of OFMC currently does not handle injective
+# authentication
+
+Declarations:
+    senc/2;
+
+Types:
+       Agent   A, B;
+       Number  nA;
+       Data text1;
+       Symmetric_key kAB;
+
+Knowledge:
+    A : A, B, kAB, text1;
+    B : B, A, kAB;
+
+Public:
+    A,B;
+Private:
+    kAB, text1;
+Actions:
+    [msg1] A -> B (nA) : senc{nA . B . text1}kAB;
+
+Goals:
+    M secret between A,B;
+    B ->* A : NA . B . M;
+
+ChannelKeys:
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both honest parties share the same pre‑shared symmetric key kAB and the protocol uses only that key to encrypt and decrypt the message containing nA . B . text1. Since there is no key derivation or alternative key choice in the protocol, whenever the initiator (A) and responder (B) successfully complete the exchange without message modification, they must have used the same symmetric key kAB on both sides.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+The only transport message is `senc{nA . B . text1}kAB`, and the traffic key is `kAB`, which is declared private and not initially known to the attacker. Under the Dolev–Yao model with ideal cryptography, the attacker cannot derive `text1` or any other private term from this ciphertext without `kAB`.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not have Forward Secrecy because all confidentiality relies on a single long‑term symmetric key `kAB`. If the adversary learns `kAB` after the session ends (as allowed in the model), they can decrypt the recorded ciphertext `senc{nA . B . text1}kAB` and recover the session’s application data (`text1`). No ephemeral session keys are used, so past sessions are not protected against later compromise of `kAB`.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Condition (1) fails: the protocol has a trivial replay attack. An honest initiator A can complete the handshake “with B” using an old ciphertext resent by the adversary, even if B is not currently participating in that particular run.
+
+no  
+Condition (2) fails: since the established channel can be based on a replayed handshake, A may accept plaintext (nA, B, text1) as coming from B in this run even though B did not intentionally send that message to A in this session.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises B’s long‑term symmetric key kAB, they can generate `senc{nA . B . text1}kAB` for any chosen nA and send it to B while pretending to be A. Since B authenticates A solely based on knowledge of kAB, B will accept these messages as coming from A, enabling impersonation of A to the compromised recipient B (a KCI violation).
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is vulnerable to identity mis-binding / unknown key-share attacks.
+
+Justification:
+- The traffic key is the pre-shared symmetric key kAB; there is no fresh session key derivation. The only message is:
+  A → B : senc{ nA . B . text1 }kAB
+- The ciphertext does not include the sender’s identity A inside the encrypted payload; it only includes B and text1 with the nonce nA.
+- An active adversary who later corrupts A (learning kAB) can take a previously recorded ciphertext from some session between A and B and re-inject it into a different logical context (e.g., where B thinks the peer is some claimed identity X). Since B only checks that it can decrypt with kAB and sees “B” inside the plaintext, but does not cryptographically bind the *claimed* peer identity to the message, B can accept the session as being with X even though the key actually stems from A’s long-term association with B via kAB.
+- Thus B’s belief about which identity shares the traffic key (peer = X) can be inconsistent with the real peer that originated the traffic under kAB (A), enabling an unknown key-share style mis-binding.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol has only one encrypted message and no mechanism (e.g., session identifiers, timestamps, nonces from B, or stateful tracking) for B to distinguish a fresh run from a previous one. An attacker can record `senc{nA . B . text1}kAB` and replay it later; B will accept it again as valid, violating replay resistance.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+Traffic is always encrypted directly under the long-term symmetric key kAB; there is no derivation of a fresh traffic key from session-specific parameters. The only session parameter is nA, a nonce chosen freshly by A, but it is merely part of the encrypted payload (nA . B . text1) and does not affect the encryption key itself. Thus all sessions between A and B use the same traffic key kAB regardless of nA or any other data, so different initiator (or responder) sessions trivially share the same traffic key, violating Session Uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol allows trivial replays: B will accept the same ciphertext senc{nA . B . text1}kAB multiple times as fresh, leading to multiple “sessions” with identical transcripts but different local state (e.g., B’s notion of run/session instance). Thus, equal transcripts do not uniquely determine a single shared session view or bind to a unique set of session keys/state.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+B’s identity appears in cleartext as the destination of the message (`A -> B`) and is also included inside the ciphertext (`nA . B . text1`), so an observer of a single session can trivially infer that B is a participant, violating identity hiding.

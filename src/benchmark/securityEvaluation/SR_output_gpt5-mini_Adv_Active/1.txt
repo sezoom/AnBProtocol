@@ -1,0 +1,108 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol one:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number NA;
+    Data M;
+    Symmetric_key Ks;
+
+Knowledge:
+    A : A, B, Ks, M;
+    B : A, B, Ks;
+
+Public:
+    A,B;
+Private:
+    Ks, M;
+
+Actions:
+    [m1] A -> B (Na): Na;
+    [m2] B -> A     : senc{Na}Ks;
+    [m3] A -> B     : senc{M}Ks;
+
+Goals:
+    B -> A : NA;
+    M secret between A,B;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Ks is a pre-shared symmetric key. B proves possession by returning senc{Na}Ks which A can decrypt to confirm key ownership (key confirmation). With no message modification both sides will therefore encrypt/decrypt M using the same Ks, so they share the same transport key and M stays secret.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning: (not provided)
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol encrypts application data M with a long-term pre-shared symmetric key Ks (message m3 = senc{M}Ks). Under the Dolev–Yao model the adversary can record that ciphertext during the run. The forward-secrecy assumption states the adversary later learns all static/private and pre-shared keys (including Ks); once Ks is compromised the adversary trivially decrypts the recorded senc{M}Ks to recover M. There is no ephemeral key exchange or session-only secret derivation (Na is not used to derive a fresh key), so forward secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+B is not authenticated to A (authentication is asymmetric). A’s check of senc{Na}Ks proves the responder knows Ks, so A can be confident the sender knows the key, but the initial message m1 (Na) is unauthenticated: an active adversary can inject a Na to B impersonating A and make B participate/respond. Thus B can be tricked into thinking it’s talking to A even though A did not take part, so mutual authentication fails.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the recipient's long-term symmetric key Ks is compromised the attacker can fully impersonate A to B. Example attack:
+1. Attacker (knowing Ks) sends an arbitrary nonce Na' to B claiming to be A (m1).
+2. B replies with senc{Na'}Ks (m2); the attacker can decrypt it (has Ks) if needed.
+3. Attacker sends senc{M*}Ks (m3) for any plaintext M* (or a previously recorded ciphertext) to B. B has no way to tell this ciphertext was not produced by A, so B accepts it as from A.
+
+Because messages are only protected by a single shared key and there is no sender-binding, key-confirmation, or signature, compromise of Ks lets the attacker create valid protocol/application messages accepted by the recipient. Hence the protocol is not KCI-resistant (the confidentiality goal for M also fails once Ks is compromised).
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol does not bind the shared key or the messages to the peer identities, so a network attacker can spoof/relay messages and cause an Unknown-Key-Share. Example trace with attacker E:
+
+1. A -> B (sent on network): Na  
+   (E intercepts and delivers Na to B but forges the sender as E)  
+   E -> B: Na   [B believes Na came from E]
+
+2. B -> E: senc{Na}Ks   [B encrypts Na under Ks and sends to the (forged) sender E]  
+   (E forwards that ciphertext to A but now as coming from B)  
+   B -> A: senc{Na}Ks
+
+3. A decrypts senc{Na}Ks, verifies Na, and then sends A -> B: senc{M}Ks (A believes she is talking with B)  
+   (E intercepts and forwards that ciphertext to B but keeps sender = E)  
+   E -> B: senc{M}Ks
+
+B decrypts senc{M}Ks and accepts M, believing the partner was E; A accepted the protocol run believing the partner was B. Both use the same traffic key Ks but associate it with different peer identities (A thinks peer = B; B thinks peer = E). Hence the protocol is vulnerable to identity mis-binding / UKS.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol lacks any freshness binding on the A->B encrypted message (m3). An active adversary can record m3 = senc{M}Ks from a previous run and later replay it to B; B will decrypt and accept M again because there is no nonce/session identifier in m3 (and B has no way to tell this ciphertext is old). Similarly, replaying m1 to B will cause B to accept the nonce and produce a new response—there is no mechanism preventing messages from being accepted multiple times.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol uses a static pre-shared symmetric key Ks as the traffic key (no KDF or per-session key material), so any number of honest initiator or responder sessions will legitimately use the same traffic key Ks — violating the “at most one session per traffic key” requirement. Concretely: A and B can run two distinct initiator sessions S1 and S2 (different runs, different session IDs) and both simply use Ks for encryption of messages, so both end with the same traffic key. Likewise, if A ever reuses the nonce Na (or an active adversary replays B’s reply senc{Na}Ks into a separate run), two distinct sessions will have the identical handshake transcript (Na, senc{Na}Ks). Therefore Session Uniqueness is not satisfied.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The protocol leaks participant identities: agent names A and B are public and messages are sent with visible endpoints (m1 is Na from A to B), so an observer of the traffic learns which principals are communicating. There is no encryption or obfuscation of identities, and the only cryptographic material used is a static symmetric key Ks (ciphertexts do not hide who is using that key), so identity hiding is not achieved.

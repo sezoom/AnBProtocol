@@ -1,0 +1,113 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol ISO_twopass_symm:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number NB;
+    Data    Text2,tagITS1,tagITS2;
+    Symmetric_key skAB;
+
+
+Knowledge:
+    A: A, B, skAB;
+    B: B, A, skAB;
+
+Public:
+    A,B;
+Private:
+    skAB;
+Actions:
+    [m1] B -> A (NB) : tagITS1 . NB;
+    [m2] A -> B      : senc{ tagITS2 . NB . B . Text2 }skAB;
+
+Goals:
+    B ->* A : Text2;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both honest parties share the same pre-shared symmetric key `skAB`, and the only key used to protect `Text2` is this shared `skAB`. Since there is no key derivation or branching in the protocol and the messages are assumed unmodified, when they complete the handshake A encrypts with `skAB` and B decrypts with the same `skAB`, so the same transport data key is used on both sides.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+The only transport message carrying the private data `Text2` is message [m2], which is encrypted under the symmetric key `skAB`. This `skAB` is declared `Private` and is not sent over the network; the adversary does not initially know it. Under the Dolev–Yao model with ideal cryptography, the attacker cannot decrypt `senc{ tagITS2 . NB . B . Text2 }skAB` without `skAB`. Therefore, for all runs where both endpoints are honest and the attacker lacks `skAB` initially, `Text2` remains secret, so Transport-Secrecy holds.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not have Forward Secrecy because the long‑term symmetric key `skAB` is directly used to encrypt the session data (`senc{ tagITS2 . NB . B . Text2 }skAB`). If an adversary later learns `skAB` after the session ends, they can decrypt any previously recorded `m2` messages and recover `Text2`. No ephemeral session key or Diffie–Hellman–style key exchange is used, so past session confidentiality is not protected once `skAB` is compromised.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+no  
+
+An active adversary can impersonate B in m1 (send some NB to A), causing A to complete the handshake believing it is talking to B, without B’s participation ⇒ condition (1) fails.  
+
+For (2), B’s acceptance of Text2 only guarantees that A (holding skAB) encrypted that message, not that A is honest; if A is corrupted or if skAB is later compromised, the adversary can construct valid ciphertexts that B will accept as from A ⇒ condition (2) fails.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises B’s long‑term symmetric key skAB, they can construct and send a valid second message `senc{tagITS2 . NB . B . Text2}_skAB` to B for any chosen Text2, after passively learning NB from [m1]. B will accept Text2 as if it came from A, so the attacker can impersonate A to B under KCI.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning:
+The protocol is resistant to identity mis-binding / unknown key-share attacks in this model.
+
+The session key is not “computed” afresh in the protocol; it is the pre-shared symmetric key `skAB`, which is already bound to the specific pair of identities (A,B) in the setup. Both parties know only this one long‑term key and use it directly for `senc{…}skAB`. Since:
+
+- `skAB` is private (not known to the adversary or any other agent),  
+- there is only this single symmetric key in the system, and it is shared exclusively between A and B,  
+- the responder’s identity `B` is explicitly included in the encrypted message: `senc{ tagITS2 . NB . B . Text2 }skAB`,  
+
+any session that successfully completes must be between A and B and must use `skAB`. An unknown key‑share / identity mis‑binding attack requires that the same traffic key be shared but each honest party attributes it to *different* peer identities. That cannot be arranged here, because:
+
+- No third party shares `skAB`, so no honest agent U,V with U≠A or V≠B can end up sharing that same key.
+- Inside the ciphertext, A explicitly names B, so B cannot be tricked into thinking the peer is someone else; the only consistent interpretation is that the peer is A (the only other holder of `skAB`).
+- Under the given assumptions (no compromise of `skAB`, ideal cryptography), the adversary cannot transform a run between A and B into one that either A or B believes is with a different identity while keeping the same (long‑term) key.
+
+Therefore, there is no feasible message trace in which two honest parties complete a session, derive/use the same session key `skAB`, and disagree about the identity of their peer.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+B’s nonce NB does not identify a specific session or get invalidated after a single use, so an attacker can replay an old m1 (tagITS1.NB) from B to A, causing A to send a fresh m2 using the same NB and skAB again. B will accept this new m2 as valid, even though it was triggered by a replayed first message, violating the “at most once” acceptance requirement.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol does not satisfy Session Uniqueness.
+
+<justification>  
+- There is no explicit session identifier or fresh session-specific key; both parties share a long-term symmetric key `skAB` that is reused across all runs.  
+- The only fresh value is `NB`, generated by B in message [m1]. If B reuses the same `NB` in two different runs (e.g., due to poor randomness, reboot, or design), then two distinct responder sessions at B can have identical transcripts and use the same traffic key `skAB`.  
+- Similarly, if A is the one modeling multiple “initiator sessions” in response to the same `(tagITS1, NB)` pair (e.g., A starts processing the same challenge twice), it will produce the same ciphertext under the same `skAB`, again giving two logically distinct initiator sessions sharing both the same handshake transcript and the same traffic key.  
+- Because no per-session traffic key derivation exists and no unique session identifier is bound into the key computation (the key is just the fixed `skAB`), different logical sessions can collapse to the same key and transcript whenever `NB` repeats or the same challenge is processed twice.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+Different sessions can share the same final transcript (`tagITS1 . NB`, `senc{tagITS2 . NB . B . Text2}skAB`) while differing in the internal state/view: in particular, the same ciphertext can be replayed across distinct sessions with the same `NB` and `skAB` but different intended `Text2` or peer/session context, so equal transcripts do not guarantee the same session view and keys.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+B’s static identity is sent in the clear in message [m1] as the sender (B → A) and A’s identity appears in clear as the receiver and inside A’s initial knowledge; additionally, B’s identity is included in plaintext inside the ciphertext structure of [m2]. An observer seeing the session can directly infer which long-term identities (A and B) are involved, so the protocol does not provide identity hiding.

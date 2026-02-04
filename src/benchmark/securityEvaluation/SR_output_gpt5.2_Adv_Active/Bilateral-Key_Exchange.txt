@@ -1,0 +1,102 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol BilateralKeyExchange:
+
+Declarations:
+    aenc/2;
+    senc/2;
+    h/1;
+
+Types:
+    Agent 			A, B;
+    Number 			nA, nB;
+    Symmetric_key 	k;
+    Mapping 		pk, sk;
+
+Knowledge:
+    A: A, B, sk(A),pk(A),pk(B);
+    B: A,B, sk(B),pk(B),pk(A);
+
+Public:
+    pk(A), pk(B);
+Private:
+    sk(A),sk(B);
+Actions:
+    [m1] B -> A (nB) 	: aenc{nB.B}pk(A);
+    [m2] A -> B (nA, k) : aenc{h(nB).nA.A.k}pk(B);
+    [m3] B -> A         : senc{h(nA)}k;
+
+Goals:
+    /* A authenticates B on K; */
+    A *->* B: K;
+    k secret between A,B;
+
+ChannelKeys:
+    K(A,B): k;
+    K(B,A): k;
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both sides end up using the same symmetric key because **k is freshly chosen by A and sent inside m2 encrypted under pk(B)**, so only B can recover exactly that k; then **m3 uses that same k** to encrypt `h(nA)`, and A can decrypt m3 only with the identical k it generated. Under the stated condition “no message modification” (and with honest roles), this guarantees agreement on the transport data key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+Transport messages of type **Data/private** are the ciphertexts on the channel:  
+- **m1**: `aenc{nB.B}pk(A)`  
+- **m2**: `aenc{h(nB).nA.A.k}pk(B)` (this carries the private term `k`)  
+- **m3**: `senc{h(nA)}k`  
+
+The **traffic key** for the (A,B) channel is `K(A,B)=k` and `K(B,A)=k` (per `ChannelKeys`).  
+
+Transport-Secrecy holds because, with honest endpoints and attacker not initially knowing `k`, the attacker cannot learn any private term sent over the channel: `k` is only ever transmitted inside **m2** under `pk(B)` (so DY attacker cannot decrypt without `sk(B)`), and **m3** is encrypted under `k` (unknown to the attacker by assumption). Under ideal cryptography and no endpoint corruption, the attacker cannot derive `k` or decrypt `senc{...}k`.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+Because the session key `k` is sent in message `[m2]` as `aenc{h(nB).nA.A.k}pk(B)`. After the session, the adversary learns all static private keys, in particular `sk(B)`, so they can decrypt the recorded `[m2]` ciphertext, recover `k`, and then decrypt past application data protected under `k` (and also decrypt `[m3]`). Hence previously recorded traffic is recoverable after long‑term key compromise, so Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+B is not authenticated to A: an active adversary can start the run by sending \([m1]\) to A with any chosen \(nB\) (since it’s just \(aenc\{nB.B\}_{pk(A)}\) under A’s public key). A then replies with \([m2]\) containing \(k\). The adversary forwards \([m2]\) to B, learns \(h(nA)\) from B’s \([m3]=senc\{h(nA)\}_k\), and can forge \([m3]\) to A. Thus A can complete the handshake “with B” even though B did not participate as A’s peer (MITM relay), violating the initiator-side mutual authentication condition.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+KCI attack if **sk(A)** is compromised: the attacker can impersonate **B** to **A** by sending **[m1]** as `aenc{nB'.B}pk(A)` (choosing `nB'`). A replies with **[m2]** encrypted to `pk(B)` containing `h(nB')` and the fresh session key `k`; the attacker decrypts **[m2]** using the compromised `sk(A)`? (actually **[m2]** is under `pk(B)`, so the attacker instead does this with a fake `B` key they control and/or by not needing `k` to make A accept: A’s “authenticates B on K” is already concluded from receiving **[m1]** and sending **[m2]**, without any message from B proving possession of `sk(B)`.) Thus A can be made to accept that it is talking to B even though B never participated, violating KCI-resistance for A’s authentication goal.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+B’s final message `[m3] senc{h(nA)}k` can be replayed: an attacker who records it from an earlier completed run can later inject the same ciphertext to A in a new run where A reused the same `(nA,k)` (the model does not enforce nonce/session-key freshness). Since A has no session identifier, timestamp, or replay cache and `[m3]` contains only `h(nA)` under `k`, A will accept it again as valid for that session.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+k is an explicit session key chosen by A in m2 and is not derived from unique fresh session parameters (it is only carried inside aenc{h(nB).nA.A.k}pk(B)). Since the model does not force k to be freshly sampled per session, an honest A can start two distinct initiator sessions (different fresh nA values and/or different received nB values, hence different transcripts) while reusing the same k, leading both sessions to end with the same traffic key k. Likewise, a replay/parallel-run setting can yield multiple responder sessions at B completing under the same k if B accepts multiple m2 messages containing the same k (even with different nA), because the traffic key equals k and there is no key-derivation tying it injectively to a unique transcript/session identifier. Therefore Session Uniqueness (per traffic key) is not guaranteed and the protocol is vulnerable to session duplication/merging.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The final transcript does not uniquely bind the session view and keys: message [m1] is unauthenticated (only encrypted to A), so an attacker can start a run with A by sending `aenc{nB.B}pk(A)` using their chosen `nB` and the string `B`. A then sends [m2] encrypting `h(nB).nA.A.k` to `pk(B)`, which the attacker can forward to B. B responds with [m3] under `k`, which the attacker forwards to A. A and B end with the same transcript and same `k`, but A’s peer identity “B” comes only from attacker-controlled plaintext inside [m1] (not authenticated), so the transcript does not ensure the session view/identity binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+[m1] and [m2] leak identities to a passive/active observer via the encryption key choice: `aenc{...}pk(A)` and `aenc{...}pk(B)` reveal the recipient’s static public key (and thus identity) from the ciphertext header/metadata in the Dolev–Yao model. Additionally, the plaintexts inside those ciphertexts explicitly contain `B` (in m1) and `A` (in m2), so after later key compromise the recorded traffic also reveals both identities.

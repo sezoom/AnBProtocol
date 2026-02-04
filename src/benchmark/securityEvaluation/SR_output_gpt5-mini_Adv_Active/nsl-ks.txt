@@ -1,0 +1,140 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 5
+Goals violated (no)    : 5
+Success rate           : 50.0% yes / 50.0% no
+========================================
+
+Protocol NSLKeyServer:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B,S;
+    Number NA,NB;
+    Data    tagNSLKeyServer1,tagNSLKeyServer2,tagNSLKeyServer3,tagNSLKeyServer4,tagNSLKeyServer5,tagNSLKeyServer6,tagNSLKeyServer7;
+    Mapping pk,sk
+
+Knowledge:
+    A: A, B, S, pk(A), sk(A), pk(S);
+    B: A,B, S, pk(B), sk(B), pk(S);
+    S: A,B,S, pk(A), pk(B), pk(S), sk(S);
+
+Public:
+    A,B,S,pk(A), pk(B), pk(S);
+
+Private:
+    sk(A), sk(B), sk(S);
+
+Actions:
+    [m1] A -> S             : tagNSLKeyServer1 . A . B;
+    [m2] S -> A             : aenc{ tagNSLKeyServer2 . B . pk(B) }sk(S);
+    [m3] A -> B (NA)        : aenc{ tagNSLKeyServer3 . NA . A }pk(B);
+    [m4] B -> S             : tagNSLKeyServer4 . B . A;
+    [m5] S -> B             : aenc{ tagNSLKeyServer5 . A . pk(A) }sk(S);
+    [m6] B -> A (NB)        : aenc{ tagNSLKeyServer6 . NA . NB . B }pk(A);
+    [m7] A -> B             : aenc{ tagNSLKeyServer7 . NB }pk(B);
+
+
+Goals:
+A -> B: NA
+B -> A: NB
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Because m3 (A -> B) carries NA encrypted to B, B learns NA; m6 (B -> A) returns NA and NB encrypted to A so A verifies NA and learns NB; m7 (A -> B) confirms NB to B. With honest parties and no message modification the nonces NA and NB are therefore shared and matched on both sides, so both can derive the same transport key (e.g. a function of NA,NB).
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning: (not provided)
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+All confidentiality in the run is provided by long‑term asymmetric keys (messages m3 and m7 are encrypted under pk(B), m6 under pk(A)); there are no ephemeral (per‑session) secrets or Diffie–Hellman exchanges. Under the stated attacker model the adversary can record the transcript and — after the session ends — learn all static private keys (sk(A), sk(B), sk(S)). With those keys the adversary can decrypt m3, m6 and m7 and recover NA and NB (and any application data protected similarly). Therefore compromise of long‑term keys allows recovery of past session plaintexts, so the protocol does not provide forward secrecy.
+
+---4: Mutual Authentication ---
+Result: yes
+Reasoning:
+A and B’s nonces (NA, NB) are always conveyed inside ciphertexts bound to the intended party’s public key material which is itself authenticated by S’s signature. Concretely:
+- A only completes after decrypting m6 = aenc{tag6.NA.NB.B}pk(A) and verifying the included NA. An adversary cannot forge a ciphertext containing the correct NA without either (a) knowing NA (it is only inside aenc{...}pk(B) in m3, which the adversary cannot decrypt without sk(B)) or (b) possessing sk(B). Thus if A completes believing it talked to B, B (or an entity with sk(B)) must have participated.
+- Similarly, B only accepts A’s confirmation (m7 = aenc{tag7.NB}pk(B)) after decrypting under sk(B); the adversary cannot produce that valid ciphertext unless it knows NB (which A only reveals by decrypting m6) or has sk(A). S’s signed responses (m2,m5) prevent key-substitution attacks on pk(A)/pk(B). Under the Dolev–Yao assumptions (no breaking signatures/encryption), the required intentional participation of the peer holds.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the server's long-term signing key sk(S) is compromised the attacker can forge S's responses and substitute attacker-controlled public keys. Example (impersonate A to B):
+
+- B -> S (m4) is answered by attacker (using sk(S)) with a forged m5 = aenc{tagNSLKeyServer5 . A . pk(A_att)}sk(S), i.e. claiming A's public key is pk(A_att) (attacker-controlled).
+- B sends m6 = aenc{tagNSLKeyServer6 . NA . NB . B}pk(A_att). The attacker (holding sk(A_att)) decrypts m6 and learns NB.
+- Attacker now sends m7 = aenc{tagNSLKeyServer7 . NB}pk(B) to B. B decrypts, sees the correct NB and accepts the session believing it is with A.
+
+Thus compromise of sk(S) (a long-term key of a recipient role in the protocol) enables impersonation to honest recipients — the protocol is not KCI-resistant.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol fails to cryptographically bind the derived key / nonce-confirmation to the intended peer identity and does not authenticate the origin of the key-confirmation messages (m6 is only encrypted under A's public key, it is not signed or tied to the S-request). An active network attacker can exploit this to generate an unknown-key-share (UKS) / identity mis-binding by relaying and swapping requests to the key server and relaying ciphertexts between sessions.
+
+Concrete attack (informal but concrete message trace):
+- Honest parties: A, B. Attacker: M.
+- Goal: make A and B end up with the same session nonces (hence same session key f(NA,NB)) but B associate the key with A while A associates the key with B/M in a mismatched way (attacker causes confusion by swapping server queries).
+
+Trace:
+1. A -> S : tag1 . A . B
+   (attacker intercepts and forwards a modified request to S:)
+   attacker -> S : tag1 . A . M
+2. S -> A : aenc{ tag2 . M . pk(M) }sk(S)
+   (attacker forwards this signed certificate to A)
+   A receives S's signed reply and (in this flawed implementation) uses the enclosed public key value to encrypt its nonce, but A's implementation does not check that the identity in S's reply equals the identity it requested.
+3. A -> (intended B) : aenc{ tag3 . NA . A } pk(M)
+   (A encrypts NA under pk(M) believing it is obtaining B's key; attacker M can decrypt and learns NA)
+4. Attacker M -> B : aenc{ tag3 . NA . A } pk(B)
+   (attacker re-encrypts/forwards the NA-bearing payload toward B so B believes A started the session)
+5. B -> S : tag4 . B . A
+6. S -> B : aenc{ tag5 . A . pk(A) } sk(S)
+7. B -> A : aenc{ tag6 . NA . NB . B } pk(A)
+   (attacker intercepts this ciphertext and forwards it unchanged to A)
+8. A -> B : aenc{ tag7 . NB } pk(B)
+   (attacker forwards from A to B as needed)
+
+Result:
+- Both A and B see the same nonces NA and NB and therefore derive the same session key (e.g. K = f(NA,NB)).
+- A believes it used the key with "B" (because the m6 it decrypted names B), but the attacker caused the initial key-material NA to be revealed to M (by causing A to encrypt under pk(M)), so the mapping of identities to keys is confused — the key confirmation and certificate messages are not tied to the original server request and to the peer identity in an authenticated way.
+- In short: messages from S are not tied to the requesting session/nonce and the key-confirmation (m6) is not authenticated to the sender; an active network attacker can replay/route certificates and ciphertexts to cause honest parties to share the same key while having inconsistent views of the peer identity.
+
+Conclusion: the protocol is not resistant to identity mis-binding / UKS attacks because identity bindings and key confirmation are not cryptographically bound into the session key/confirmation messages.
+
+---7: Resistance against Replay Attack ---
+Result: yes
+Reasoning:
+The exchange is the Lowe-corrected Needham–Schroeder public-key pattern: nonces are echoed and identities are carried inside the encrypted messages and the server’s responses are signed (m2/m5 bind identities to keys). B’s reply to A (m6) contains NA and B, so A accepts it only if NA matches A’s fresh nonce; B accepts A’s initial message (m3) only by decrypting and seeing A’s identity. An attacker replaying an old ciphertext cannot make an honest party accept it as fresh unless the nonce inside matches the party’s current nonce (which the attacker cannot guess or forge), and the server signatures prevent key-substitution. Hence recorded messages cannot be replayed to produce a fresh successful run.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol uses NA and NB as the traffic keys (Goals: A->B: NA, B->A: NB). NA and NB are nonces generated by A and B, but nothing in the server-signed messages (m2,m5) binds those nonces or a session identifier to S's replies. In particular m3 (aenc{tag3 . NA . A}pk(B)) is a ciphertext that, if replayed, will cause B to create a fresh responder session that accepts the same NA. Attack (simple replay):
+
+1. Honest A runs a session and sends m3 = aenc{tag3 . NA . A}pk(B) to B.
+2. Attacker records m3 and later replays the same ciphertext to B a second time.
+3. On each reception of that ciphertext B will start a (logically distinct) responder session, decrypt the same NA, and use NA as the A->B traffic key for that session. B may choose fresh NB in each run, so the sessions are distinct (different session instances, different NB and subsequent messages), yet they share the same traffic key NA.
+
+Because the server signatures do not include session nonces, server messages can also be replayed across runs, so handshake material is not bound to a unique session. Therefore Session Uniqueness is violated.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning:
+All messages that determine the session view (A, B, NA, NB, and the public-key bindings) are carried inside authenticated/encrypted terms: S signs the (identity, public-key) bindings (m2, m5), and the A↔B messages (m3, m6, m7) contain explicit identities and nonces protected under the recipients' public keys. Under the Dolev–Yao model those signed/encrypted fields cannot be forged or decrypted by the adversary, so two sessions with the same final transcript must have the same peer identities/roles and the same session state (the same NA/NB) — hence channel binding holds.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The protocol leaks participant identities in cleartext: m1 (A -> S) contains A and B plaintext, and m4 (B -> S) contains B and A plaintext. Even though some messages carry identities inside ciphertexts, the cleartext messages reveal which long-term identities are involved, so Identity Hiding is violated.

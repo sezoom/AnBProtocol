@@ -1,0 +1,131 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 0
+Goals violated (no)    : 10
+Success rate           : 0.0% yes / 100.0% no
+========================================
+
+Protocol nspk:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B;
+    Number Na,Nb;
+    Data    tagNSPK1,tagNSPK2,tagNSPK3;
+    Mapping pk,sk
+
+Knowledge:
+    A: A, B, pk(A), sk(A), pk(B);
+    B: B, A, pk(B), sk(B), pk(A);
+
+Public:
+    A,B,pk(A), pk(B);
+
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [nspk1] A -> B (Na) : aenc{ tagNSPK1 . Na . A }pk(B);
+    [nspk2] B -> A (Nb) : aenc{ tagNSPK2 . Na . Nb }pk(A);
+    [nspk3] A -> B      : aenc{ tagNSPK3 . Nb }pk(B);
+
+Goals:
+    Na secret between A,B;
+    Nb secret between A,B;
+    A -> B : Na.Nb;
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+Lowe’s attack on NSPK shows that an honest responder B can finish the protocol apparently with A while actually talking to the intruder, while A finishes with the intruder instead of B. Since their intended peer identities differ, the run is not a single honest A–B session, so we cannot guarantee that an honest initiator and honest responder who each think they spoke to the other end up using the same key for that run.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic keys are the public keys pk(A) and pk(B); the transport messages are the ciphertexts under these keys. In the Dolev–Yao model the adversary initially knows pk(A), pk(B) and fully controls the network. Because only the corresponding private keys sk(A), sk(B) can decrypt and these are declared private and never leaked, the adversary cannot learn Na or Nb from the encrypted traffic. However, the given model omits explicit authentication/binding of identities in the messages beyond tags and Na/Nb, which is precisely the setting of the Needham–Schroeder public‑key attack (Lowe’s attack). In that classic attack, an active adversary uses honest principals’ public keys and replays/relays messages to cause one honest party to reveal a fresh nonce intended for another, letting the adversary learn that nonce. Thus, under an active adversary with full network control, Transport‑Secrecy for Na and Nb does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not provide Forward Secrecy. All messages are encrypted directly under the long‑term public keys pk(A) and pk(B); there is no ephemeral Diffie–Hellman or other fresh key-agreement mechanism that would create session keys independent of the long-term keys. Once the adversary learns sk(A) and sk(B) after the session, they can simply decrypt all previously recorded ciphertexts aenc{ tagNSPK1 . Na . A }pk(B), aenc{ tagNSPK2 . Na . Nb }pk(A), and aenc{ tagNSPK3 . Nb }pk(B), thus recovering Na and Nb and violating the stated secrecy goals.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Condition (1) fails: This is exactly the original Needham–Schroeder public‑key protocol, which is vulnerable to Lowe’s man‑in‑the‑middle attack. An active adversary C can cause an honest initiator A to complete a handshake “with B” while actually talking to C, so the claimed peer B need not have participated in that specific run.
+
+no  
+Condition (2) fails: Because the adversary can misbind identities in the handshake (as in Lowe’s attack), A and B can accept application data over a channel they believe to be with each other, while in fact the adversary has interfered and relayed messages. Thus a plaintext accepted as “from B to A” need not have been intentionally sent by B to A on that channel.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If B’s long‑term private key sk(B) is compromised, the attacker can decrypt and forge all messages intended for B. In NSPK, A is authenticated only via messages encrypted under pk(B); with sk(B), the attacker can craft message [nspk1] and complete the run with B as if coming from A. Thus the attacker can impersonate an honest peer (A) *to* the compromised recipient (B), so the protocol is not resistant to KCI.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol is not resistant to identity mis‑binding / UKS attacks.
+
+Both A and B run NSPK using only nonces Na,Nb and public keys pk(A),pk(B) to derive the session key; the peer’s *public key* but not its *identity* is cryptographically bound. An active adversary I can exploit this as follows:
+
+1. A initiates to I, thinking pk(I) is B’s key (or via a PKI confusion), and sends:
+   [nspk1] A → I(B) : aenc{ tagNSPK1 . Na . A }pk(B)
+
+2. I forwards this unchanged to B:
+   I → B : aenc{ tagNSPK1 . Na . A }pk(B)
+
+   B now believes it is talking to A, peer = A.
+
+3. B responds:
+   [nspk2] B → A : aenc{ tagNSPK2 . Na . Nb }pk(A)
+
+4. I forwards this unchanged to A:
+   I → A : aenc{ tagNSPK2 . Na . Nb }pk(A)
+
+   A now believes it is talking to I (or “B” under I’s identity), peer = I (or mis‑bound “B”).
+
+5. A completes:
+   [nspk3] A → B : aenc{ tagNSPK3 . Nb }pk(B)
+
+6. I forwards to B:
+   I → B : aenc{ tagNSPK3 . Nb }pk(B)
+
+Both honest parties accept and compute the same traffic key based on (Na,Nb), but A associates that key with peer identity “I” (or an incorrect binding for “B”), while B associates it with “A”. Thus their views of the peer identity differ; the protocol lacks explicit, cryptographically bound authentication of the peer identity in the key derivation and is vulnerable to unknown key‑share / identity mis‑binding attacks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The NSPK protocol as given is vulnerable to replay: an active attacker can record a previous run’s `[nspk2]` message `aenc{ tagNSPK2 . Na . Nb }pk(A)` and later replay it to A in a new session where A has generated a fresh nonce `Na'`. If A only checks that the received `Na` matches its current `Na'`, a replay of an old `[nspk2]` from a previous run with the same `Na` but old `Nb` will be accepted as fresh, thus violating the “at most once” acceptance requirement for that message.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The Needham–Schroeder public‑key protocol (NSPK) as given is vulnerable to session merging/duplication:
+
+- Session parameters: The only fresh session parameter is Na (from A) and Nb (from B). There are no explicit session IDs or ephemeral keys. A may reuse Na across different initiations if its randomness is poor or if Na is chosen deterministically or replayed; the protocol does not bind Na to a unique session.
+- Traffic key: The goal “A -> B : Na.Nb” indicates the traffic key (or session key material) is the pair (Na, Nb). So any two sessions that end with the same (Na, Nb) have the same traffic key.
+- Duplicate initiator sessions with same key: If A mistakenly or adversarially is induced to reuse Na (e.g., poor RNG, state rollback, or replay of its own first message), and B responds twice (possibly due to replay of [nspk1] by an active attacker), B will choose the same Nb in both sessions (if B’s RNG/state is also repeated, or if Nb is deterministic or reused after crash/rollback). Then A can complete two logically distinct initiator sessions (distinct local session instances with different local indices or times) but with identical transcript:
+  1. Attacker replays A’s first message aenc{tagNSPK1.Na.A}pk(B) to B multiple times.
+  2. B responds with aenc{tagNSPK2.Na.Nb}pk(A) each time (either using the same Nb due to reuse/rollback or deterministic choice).
+  3. A receives these replies in two separate local sessions and sends aenc{tagNSPK3.Nb}pk(B) twice.
+  4. Both sessions at A have the same transcript and derive the same traffic key (Na, Nb), yet from A’s local view they are two different session instances.
+
+Because the protocol does not enforce unique session identifiers or guarantee fresh, nonrepeating nonces per session in the model, an active adversary can induce replay/rollback patterns that cause two distinct honest sessions (at least as tracked locally by an endpoint) to share the same handshake transcript and traffic key. Hence Session Uniqueness is not satisfied.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol is vulnerable to the classic Lowe attack on NSPK: B can complete a run with the adversary while A thinks it is talking to the adversary, yet both sessions end with the same final transcript structure and the same keys derived from Na,Nb, but with different peer identities/roles in their local views. Therefore, identical transcripts do not guarantee a shared consistent view of the session, so channel binding is not satisfied.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The initiator’s static identity A is sent inside message [nspk1] as part of the plaintext aenc{ tagNSPK1 . Na . A }pk(B). Although encrypted under pk(B), A is a fixed long-term identifier, so an adversary who later corrupts sk(B) can decrypt past traffic and learn which static identity participated in that recorded session. Thus, identity hiding (under post-compromise/deferred decryption) is not satisfied.

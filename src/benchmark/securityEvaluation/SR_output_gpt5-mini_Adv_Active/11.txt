@@ -1,0 +1,127 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol eleven:
+
+Declarations:
+    aenc/2;
+    senc/2;
+    h/1;
+    g/0;
+
+Types:
+    Agent A,B;
+    Number na,nb,N;
+    Function h;
+    Mapping pk
+
+Knowledge:
+    A : A, B, pk(A), sk(A), pk(B), g();
+    B : A, B, pk(A), pk(B), sk(B), g();
+
+
+Public:
+    pk(A), pk(B), g();
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [msg1] A -> B (na)        : aenc{ g()^na . A . pk(A) }sk(A) . pk(A).g()^na;
+    [msg2] B -> A (N, nb)     : aenc{ N . g()^nb . B . pk(B) }pk(A);
+    [msg3] A -> B             : senc{ h(N) }(g()^(nb*na));
+    [msg4] B -> A             : aenc{ g()^(na*nb) }sk(B);
+
+Goals:
+    B -> A : (A, B, g^na, g^nb, g^(na*nb), N);
+    A -> B : (A, B, g^na, g^nb, g^(na*nb), N);
+
+    N secret between A,B;
+    g^(nb*na) secret between A,B;
+    g^(na*nb) secret between A,B;
+
+ChannelKeys:
+    K(A,B) : g^(nb*na);
+    K(B,A) : g^(na*nb)
+end
+
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both parties obtain the same Diffie–Hellman value: A computes (g^nb)^na = g^(nb*na) and B computes (g^na)^nb = g^(na*nb); multiplication is commutative so g^(na*nb)=g^(nb*na). Hence K(A,B) and K(B,A) are the same key when both parties are honest and messages are unmodified (assuming standard DH group properties).
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+msg3 (A -> B) is the transport Data: senc{ h(N) } keyed with g^(nb*na) (the protocol’s traffic key K(A,B)=g^(nb*na)). msg4 (B -> A) publishes g^(na*nb) signed by B (aenc{ g^(na*nb) }sk(B)), which reveals the traffic key to the attacker. once the attacker learns g^(na*nb) they can decrypt msg3, so transport secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+msg4 publishes the session DH value: aenc{ g()^(na*nb) }sk(B) is decryptable with the public pk(B) (it is effectively a signature), so the adversary learns g^(na*nb) and can decrypt msg3 (senc{h(N)}(g^(nb*na))). Even if msg4 were not used, after the session the adversary who learns static keys can decrypt msg2 (encrypted to pk(A)) to obtain g^nb and, together with the public g^na from msg1, derive g^(na*nb). Hence the session ciphertexts can be recovered after compromise — no forward secrecy.
+
+---4: Mutual Authentication ---
+Result: yes
+Reasoning:
+Justification: completion at A requires receiving msg4 = aenc{g^(na*nb)}sk(B), i.e. a value signed with sk(B) that exactly matches A’s computed g^(na*nb). Under the Dolev–Yao model signatures are unforgeable, so only B could have produced that signed value — so A only completes if B participated. Likewise B only accepts A after (1) verifying A’s signature on g^na in msg1 and (2) successfully decrypting msg3 = senc{h(N)}(g^(nb*na)) under the shared DH key. msg2 (containing N and g^nb) is encrypted to pk(A) so only A can learn N and g^nb and thus only A can produce the correct h(N) encrypted under the derived key; an active attacker cannot forge those without breaking ideal crypto. Therefore both mutual-authentication conditions hold.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Attacker who learns the recipient’s long-term secret can impersonate a peer because the B→A response (msg2) is only encrypted for A (aenc{...}pk(A)) and carries no authentication by B. Concretely, if sk(A) is compromised an attacker can:
+
+- intercept A’s msg1 and read na (g^na is sent in the clear);
+- fabricate msg2 = aenc{N . g^nb . B . pk(B)}pk(A) with chosen N, nb and deliver it to A (anyone can encrypt under pk(A));
+- A will decrypt (attacker knows sk(A)) recover nb and compute the shared key g^(nb*na), then send msg3 encrypted under that key;
+- the attacker (having chosen nb and knowing na) can compute g^(nb*na), decrypt msg3 and continue the session as if they were B.
+
+Because msg2 is not authenticated by B, compromise of A’s long-term key lets the attacker make A accept messages as coming from B (KCI).
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning:
+The session key is the Diffie–Hellman shared secret K = g^(na*nb) derived from the two ephemeral exponents g^na (sent in msg1) and g^nb (sent in msg2). Inputs visible in the protocol that are used for authentication are:
+- A signs (g^na, A, pk(A)) in msg1 (authenticates A's ephemeral to the peer).
+- B puts (N, g^nb, B, pk(B)) into the ciphertext aenc{…}pk(A) in msg2 (confidential delivery of B's ephemeral and B's public key to A).
+- A proves knowledge of N by sending h(N) under the symmetric key derived from g^(na*nb) (msg3).
+- B signs the shared DH value g^(na*nb) with sk(B) in msg4 (binds the DH value to B).
+
+These pieces together bind identities to the DH key: A's g^na is authenticated by A's signature; B authenticates the shared key by signing g^(na*nb). A obtains pk(B) only inside the ciphertext from B (msg2) and uses that pk(B) to verify B's signature on g^(na*nb). Under the Dolev–Yao assumptions the attacker cannot (i) forge signatures (sk(B) unknown), (ii) alter the encrypted msg2 without decrypting it, nor (iii) cause B to sign a g^(na*nb) that A accepts under a different identity without also supplying the matching pk inside the encrypted msg2. Thus an active network attacker cannot make two honest principals derive the same key and simultaneously have them associate that same key to different honest identities (unknown-key-share), so the protocol resists identity mis‑binding/UKS under the stated adversary model.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol messages are not bound to a single session/freshness token, so an active attacker can record and replay them and have honest principals accept them again. For example, msg1 is a signature aenc{g^na . A . pk(A)}sk(A) with g^na sent in the clear; an attacker can record that msg1 and replay it to B later. B will verify the signature and accept the message (then start a new run generating a fresh N and nb) — nothing in msg1 ties it to a single prior run so replay is accepted. Similarly msg2 lacks any binding to the original g^na, so a previously recorded msg2 can be replayed to A and accepted. Signatures/encryption provide authenticity/confidentiality but do not prevent replay here.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The responder's reply (msg2) is not cryptographically bound to the initiator's ephemeral (g^na). Msg2 is just {N . g^nb . B . pk(B)}_{pk(A)} and contains no copy of g^na or any session identifier, so an active attacker can replay or swap responder replies among concurrent initiator runs and cause session-mixups.
+
+Concrete attack sketch (session-mixup via msg2 swapping)
+- A starts two concurrent initiator sessions S1 and S2 toward B, using fresh nonces na1 and na2, sending msg1_1 = sign_A(g^na1, A, pk(A)) and msg1_2 = sign_A(g^na2, A, pk(A)). The attacker forwards both to B.
+- B responds to each by creating independent responder sessions R1 and R2 with fresh nb1,N1 and nb2,N2 and sending msg2_1 = {N1, g^nb1, B, pk(B)}_{pk(A)} and msg2_2 = {N2, g^nb2, B, pk(B)}_{pk(A)}.
+- The attacker intercepts msg2_1 and msg2_2 and delivers them to A in a swapped or duplicated way (e.g., deliver msg2_1 to both S1 and S2). Because msg2 does not contain g^na, A cannot tell which original msg1 each msg2 corresponds to and will accept msg2_1 for both S1 and S2, computing K_S1 = g^(na1*nb1) and K_S2 = g^(na2*nb1).
+- Meanwhile B still has its responder sessions tied to na1 and na2 respectively. The attacker can continue to forward or replay subsequent encrypted confirmation (msg3) and signature (msg4) messages appropriately so that honest endpoints complete sessions that are logically distinct runs but whose messages have been mixed. This yields mismatched bindings and allows the attacker to cause different honest session instances to be linked to the same responder reply(s).
+
+Why this breaks Session Uniqueness
+- Because msg2 lacks the initiator ephemeral or any session identifier, the attacker can cause ambiguity in mapping replies to initiator sessions. That enables session-mixup: multiple honest initiator session instances can be driven by the same responder reply(s) (and transcripts can be replayed/swapped), violating the stated uniqueness constraints on handshake transcripts / traffic-key association.
+
+(Short) root cause: missing binding of the responder's message to the initiator's ephemeral/session ID (msg2 should include g^na or an explicit session tag).
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol uses two different syntactic key terms g^(nb*na) and g^(na*nb) (e.g. K(A,B)=g^(nb*na) vs K(B,A)=g^(na*nb)). In the symbolic model multiplication/term order is not assumed commutative, so two sessions can have the same transcript yet derive different (syntactically unequal) session keys/views. Hence channel binding does not hold.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+msg1 explicitly carries pk(A) in the clear, revealing A's static identity. In addition aenc{...}sk(A) and aenc{...}sk(B) act as signatures: the adversary (who knows all public keys) can verify which long‑term key produced those artifacts and thus link messages to specific static keys/identities. Therefore identities are exposed.

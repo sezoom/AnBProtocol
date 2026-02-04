@@ -1,0 +1,105 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol nssk:
+
+Declarations:
+    senc/2;
+    f/1;
+
+Types:
+    Agent A,B,S;
+    Number Na,Nb;
+    Data tagNSSK1,tagNSSK2,tagNSSK3,tagNSSK4,tagNSSK5;
+    Symmetric_key kAS,kBS,KAB;
+    Function f;
+Knowledge:
+    A: kAS, B, A,S;
+    B: kBS, A, S, A;
+    S: kAS, kBS, A, B, S;
+
+Public:
+    A,B,S;
+Private:
+    kAS, kBS;
+Actions:
+    [nssk1] A -> S (Na)      : tagNSSK1 . A . B . Na;
+    [nssk2] S -> A (KAB)     : senc{ tagNSSK2 . Na . B . KAB .
+                                     senc{ tagNSSK3 . KAB . A }kBS }kAS;
+    [nssk3] A -> B           : senc{ tagNSSK3 . KAB . A }kBS;
+    [nssk4] B -> A (Nb)      : senc{ tagNSSK4 . Nb }KAB;
+    [nssk5] A -> B           : senc{ tagNSSK5 . f(Nb) }KAB;
+
+Goals:
+    B *->* A : Nb;
+    KAB secret between A,B;
+
+ChannelKeys:
+    K(A,B): KAB;
+    K(B,A): KAB;
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+S generates KAB and sends it to A as {…KAB…}kAS plus an inner blob {tagNSSK3 . KAB . A}kBS that A simply forwards to B. A learns KAB by decrypting under kAS and B learns the identical KAB by decrypting the forwarded inner blob under kBS, so when messages are unmodified both honest parties end up with the same transport key. For the pre-shared-keys setup (kAS,kBS) this confidentiality/forwarding mechanism ensures correctness.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+Transport messages: nssk4 (senc{tagNSSK4 . Nb}KAB) and nssk5 (senc{tagNSSK5 . f(Nb)}KAB).  
+Traffic key: KAB.
+
+Reason: KAB is delivered by S in nssk2 (inside senc{...}kAS, with the copy for B inside senc{...}kBS). If the attacker later learns either long‑term key kAS or kBS (allowed by the active/adaptive adversary model), they can decrypt the recorded nssk2 and recover KAB, and then decrypt recorded transport messages (nssk4/nssk5). Hence secrecy of the transport messages is not preserved under key compromise, so Transport‑Secrecy does not hold. (If kAS and kBS remain secret, the transport messages remain confidential.)
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The session key KAB is carried encrypted under long-term keys kAS (in nssk2) and kBS (in the inner ciphertext forwarded in nssk3). An adversary who records the run and later obtains the static keys kAS or kBS (the model allows learning all static/private keys after the session) can decrypt those recorded messages to recover KAB, and then decrypt the application messages (nssk4/nssk5) to obtain Nb and f(Nb). Thus compromise of long-term keys breaks past-session confidentiality, so forward secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol is vulnerable to replay attacks: the ticket sent to B (senc{tagNSSK3 . KAB . A}kBS) contains no freshness (no nonce/timestamp from B), so an attacker who recorded an old ticket can replay it to B and cause B to accept KAB and send Nb even though A did not participate in that run. Similarly, A (or B) can be fed previously recorded ciphertexts under KAB (or exploit later compromise/replay of keys) and be made to accept messages purportedly from the peer. Thus the required mutual-authentication conditions do not hold.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Justification: If the attacker learns B’s long‑term key kBS (KCI scenario) they can fabricate the message that B expects in step nssk3. Concretely:
+- Attacker chooses a session key KAB' and sends to B: senc{tagNSSK3 . KAB' . A}kBS.
+- B decrypts, accepts KAB' as the session key from A, and sends senc{tagNSSK4 . Nb}KAB' (nssk4).
+- Attacker (knowing KAB') decrypts Nb and can compute and send senc{tagNSSK5 . f(Nb)}KAB' (nssk5), completing the run as if they were A.
+
+No compromise of A or S is needed. Thus the attacker can impersonate A to the compromised recipient B and learn/use the session key — the protocol is not KCI‑resistant.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The server’s reply separates the two endpoint identities into two different encrypted components (A’s view gets Na,B,KAB encrypted under kAS; B’s view gets KAB,A encrypted under kBS). An active attacker who can intercept and replay/splice messages can cause A and B to end up using the same KAB while seeing different peer names (i.e. an unknown-key-share). Concretely, the attacker records two runs of S issuing keys and then replays/splices the inner ciphertexts (the parts encrypted under the recipients’ long‑term keys) so that the same KAB value is presented to both endpoints but associated with different initiator names in the plaintexts that each party sees. Because A only learns the peer name from the component encrypted under kAS and B only learns the peer name from the separate component encrypted under kBS, they can accept the same traffic key while associating it with different peer identities — an UKS/identity mis‑binding attack.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The ticket sent to B (nssk3: senc{tagNSSK3 . KAB . A}kBS) contains no freshness (no B-nonce, timestamp or session identifier) or binding to a specific run, so an adversary can record that ciphertext and replay it to B later. B will decrypt and accept KAB and proceed (send Nb under KAB), so the same message can be accepted more than once. (Similarly S/A have no explicit replay-prevention on nssk1/nssk2.)
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+An attacker who records (or replays) the server’s token for B can make B accept the same KAB in multiple, distinct responder runs. Concretely: after an honest run where S issues the inner token T = senc{tagNSSK3 . KAB . A}kBS and A forwards T to B, the adversary records T. Later the adversary replays T directly to B (or causes A to resend it). B will decrypt T (knowing kBS), learn the same KAB and A, and start a fresh responder session: it generates a new Nb' and proceeds (sends senc{tagNSSK4 . Nb'}KAB, etc.). The two runs at B are genuinely different sessions (they have different fresh nonces Nb vs Nb', different local state and transcripts) but they use the identical traffic key KAB. Because the token contains no nonce from B or other freshness-binding and can be replayed, the protocol allows more than one honest responder session to share the same traffic key (and similarly server reuse or replay could cause multiple initiator sessions to end up with the same KAB). Thus Session Uniqueness is violated.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The session ticket (senc{ tagNSSK3 . KAB . A }kBS) does not cryptographically bind the freshly-issued KAB to the specific A–B session state (e.g. it omits session nonces / explicit binding to Na or the particular run). An attacker who recorded a previous S→A reply can replay the ticket to B and relay the ensuing KAB-encrypted messages between B and some A-run, causing B and A to end up with the same transcript while the sessions do not necessarily reflect the same intended run/state (stale/replayed KAB or mismatched run context). Hence identical transcripts can arise without identical views/keys, so Channel Binding is not satisfied.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+In message [nssk1] A -> S the payload is tagNSSK1 . A . B . Na and is sent in the clear, so an observer of the session immediately learns both A and B. (Other identity-containing fields are encrypted, but the cleartext first message already leaks the participants.)

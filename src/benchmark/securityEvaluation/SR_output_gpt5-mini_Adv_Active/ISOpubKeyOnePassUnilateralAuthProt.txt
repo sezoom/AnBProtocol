@@ -1,0 +1,91 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol ISO_onepass_pk:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent A,B;
+    Number NA;
+    Data    Text1,tagISO_onepass_pk1,tagISO_onepass_pk2;
+    Mapping pk,sk
+
+Knowledge:
+    A: A, B, pk(A), sk(A), pk(B);
+    B: B,A, pk(B),sk(B), pk(A);
+
+Public:
+    pk(A), pk(B);
+
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [m1] A -> B (NA) :
+        aenc{ tagISO_onepass_pk1 . A . pk(A) }sk(A) .
+        aenc{ tagISO_onepass_pk2 . NA . B . Text1 }sk(A);
+
+Goals:
+    B ->* A : Text1;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+A picks Text1 and sends it (signed with sk(A)) to B; if the message is delivered unmodified and both parties are honest B verifies the signature and obtains the exact Text1, so both sides end up with the same transport key. (The protocol does not perform any PSK-derived agreement — if a PSK were used separately, both parties would already share that same key.)
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+m1 contains aenc{ tagISO_onepass_pk2 . NA . B . Text1 }sk(A). sk(A) is private but pk(A) is public, and aenc{...}sk(A) is decryptable/verifiable with pk(A). The attacker knows pk(A) (declared public), can intercept m1 and recover the plaintext field Text1. There is no separate confidential traffic key protecting Text1, so Transport-Secrecy is violated.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The message carrying Text1 is asymmetrically "encrypted" with A's private key (aenc{...}sk(A)), i.e. it is a signature: any party (including the adversary) can recover the plaintext by using the public key pk(A), which is public in the model. Thus an attacker who records the run can obtain Text1 immediately (and certainly after later learning static keys). No ephemeral secret (DH/session key) is used, so compromise of long-term keys allows (or already allowed) reconstruction of session plaintext — forward secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The protocol is one‑pass with only A’s signatures. The initiator A has no receipt or challenge from B, so A cannot be sure B actually participated (an active adversary can drop/replay/inject messages). There is no B-originated freshness or signature proving B’s participation, so the requirement "if an honest initiator completes claiming to talk to X then X must have participated" is not satisfied.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+The messages are authenticated by A's long-term private key (they are aenc{...}sk(A)), and B verifies them with pk(A). Compromising B's key (sk(B)) does not let the attacker forge aenc{...}sk(A) signatures, so the attacker cannot produce new messages that B will accept as from A. (Replaying previously observed signed messages is possible but is not a KCI-style forgery and does not require compromising B's key.)
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning:
+Justification: A constructs the traffic key Text1 and sends it inside an A-signed term that explicitly contains the intended responder identity B (aenc{ tagISO_onepass_pk2 . NA . B . Text1 }sk(A)). A also signs a separate term that contains its own identity and public key (aenc{ tagISO_onepass_pk1 . A . pk(A) }sk(A)). Because both the initiator identity and the responder identity are included inside data signed by A, any honest recipient B can (and must) verify the signature and check that the enclosed responder identity equals its own identity and that the signer corresponds to A's public key. An active attacker cannot alter those identity fields without invalidating the signature, nor can they forge A's signature without sk(A). Therefore an attacker cannot make two honest parties accept the same Text1 while assigning it to different peer identities — the protocol resists identity mis‑binding/UKS under the stated Dolev–Yao model.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+An active attacker can record A's single outbound message (both signed/encrypted parts) and later replay it to B. B only verifies A's signatures (pk(A) is public) and sees NA, B and Text1, but there is no B-generated challenge, timestamp, or other freshness mechanism tied to the current session. Because the message is valid for the same recipient (B) and contains no verifier-controlled nonce or session identifier, B cannot distinguish a replay from an original run and may accept the replayed message.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol permits simple replay/duplication of the single handshake message, so distinct honest sessions can have the same transcript (and hence the same derived traffic key if keys are derived from the transcript/NA/Text1). Concretely: A's message m1 is just two aenc blobs produced with sk(A) (verifiable/decryptable using public pk(A)), so an on‑path adversary can capture m1 and replay it to B later; B will open the message and (absent any session identifier or replay counter) start a fresh responder session S1 on the first delivery and a distinct responder session S2 on the replay — both sessions have the identical handshake transcript and identical session inputs (NA, Text1), violating session uniqueness. The same reasoning applies if A re-sends the identical m1 (or reuses NA/Text1): two honest initiator sessions can produce the same transcript/traffic key.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol is one‑pass and contains only A's single outbound message. The same final transcript (that single message) can occur in two different sessions (e.g. A's sending session vs. B's receiving session or two different receivers replayed the same message) while the sessions have different roles/state and no common key derivation binds them. Hence identical transcripts do not guarantee identical views/keys.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The first ciphertext explicitly contains A and pk(A): aenc{ tagISO_onepass_pk1 . A . pk(A) }sk(A). Because pk(A) is public the adversary can verify/decrypt the signed/encrypted blob and read A (and pk(A)). The second blob also contains B. Thus an observer of the single session can learn the long‑term identities/keys involved, so Identity Hiding is not satisfied.

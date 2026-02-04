@@ -1,0 +1,107 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol eleven:
+
+Declarations:
+    aenc/2;
+    senc/2;
+    h/1;
+    g/0;
+
+Types:
+    Agent A,B;
+    Number na,nb,N;
+    Function h;
+    Mapping pk
+
+Knowledge:
+    A : A, B, pk(A), sk(A), pk(B), g();
+    B : A, B, pk(A), pk(B), sk(B), g();
+
+
+Public:
+    pk(A), pk(B), g();
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [msg1] A -> B (na)        : aenc{ g()^na . A . pk(A) }sk(A) . pk(A).g()^na;
+    [msg2] B -> A (N, nb)     : aenc{ N . g()^nb . B . pk(B) }pk(A);
+    [msg3] A -> B             : senc{ h(N) }(g()^(nb*na));
+    [msg4] B -> A             : aenc{ g()^(na*nb) }sk(B);
+
+Goals:
+    B -> A : (A, B, g^na, g^nb, g^(na*nb), N);
+    A -> B : (A, B, g^na, g^nb, g^(na*nb), N);
+
+    N secret between A,B;
+    g^(nb*na) secret between A,B;
+    g^(na*nb) secret between A,B;
+
+ChannelKeys:
+    K(A,B) : g^(nb*na);
+    K(B,A) : g^(na*nb)
+end
+
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The shared secret computed by both parties is g^(na*nb), which is equal to g^(nb*na) due to the commutativity of multiplication. Thus, K(A,B) (g^(nb*na)) and K(B,A) (g^(na*nb)) are the same, ensuring honest A and B derive identical transport keys for both directions when messages are unmodified.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The adversary can intercept msg4, which is aenc{g^(na*nb)}sk(B). Since sk(B) is B's private key and aenc allows decryption with the corresponding public key (pk(B), known to the adversary), the adversary can decrypt msg4 to learn g^(na*nb), which is the traffic key K(A,B)/K(B,A). This violates the secrecy requirement for g^(nb*na) (equivalent to g^(na*nb)) as stated in the Goals. Thus, Transport-Secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not provide forward secrecy. The session key K = g^(na*nb) is transmitted in message msg4 as aenc{g^(na*nb)}sk(B). Since the adversary knows B's public key pk(B) (public knowledge), they can decrypt msg4 using pk(B) (asymmetric decryption with the public key corresponding to B's private key sk(B)) to obtain K during the session. After the session, even if A and B delete K, the adversary retains the recorded K and can use it to decrypt the application data message msg3 (senc{h(N)}(K)), reconstructing the cleartext h(N). Thus, forward secrecy is violated.
+
+---4: Mutual Authentication ---
+Result: yes
+Reasoning:
+The protocol satisfies mutual authentication. 
+
+- **Condition 1**: When honest initiator A completes the handshake claiming to talk to B, B must have participated. A completes the handshake only after verifying msg4, which is a signature by B (using sk(B)) over g^(na*nb). Since only B holds sk(B), a valid signature confirms B's participation. 
+
+- **Condition 2**: When honest A accepts a plaintext message over the channel claiming to be from B, B must have sent it. The channel key K(A,B) = g^(nb*na) is secret (adversary cannot compute it without knowing na/nb, which are private). Encrypted messages from B use K(A,B); decryption by A requires K(A,B), and only B (honest) can encrypt with this key. Thus, any decrypted message claiming to be from B must originate from B.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Output not in expected format: 'To determine if a protocol is secure against Key Compromise Impersonation (KCI), where an attacker compromises a recipient’s (B) long-term private key (sk_B) and aims to impersonate another honest peer (A) to B, follow this analysis:\n\n### **Step 1: Protocol Security Goals**  \nIdentify the protocol’s intended security properties, particularly focusing on **authentication** (ensuring messages originate from A) and **message integrity** (preventing tampering). KCI specifically targets authentication: does the protocol ensure B can verify that messages are indeed from A?\n\n### **Step 2: Attacker Capabilities in KCI**  \nAssume the attacker (C) has obtained B’s long-term sk_B. Their goal is to forge messages that B accepts as from A. Key question: Can C exploit sk_B to bypass or forge A’s authentication to B?\n\n### **Step 3: Authentication Mechanism Analysis**  \nEvaluate how the protocol authenticates A to B:  \n- **Proper Authentication**: If A proves possession of their own long-term private key (sk_A) via a signature (e.g., signing a nonce or ephemeral key with sk_A), B verifies using A’s public key (pk_A). Compromising B’s sk_B does not expose sk_A, so C cannot forge A’s signature. B will reject forged messages.  \n- **Flawed Authentication**: If authentication relies on B’s key material (e.g., C uses sk_B to generate a token that B mistakenly associates with A), or if no authentication exists (e.g., only encryption with B’s pk_B), then C can impersonate A. For example, without a signature, B cannot distinguish between messages encrypted for it by A or C (using B’s pk_B, which is public).  \n\n### **Step 4: Ephemeral and Long-Term Key Binding**  \nCheck if ephemeral keys (used for session keys) are bound to A’s identity via sk_A. For instance, if A sends an ephemeral public key (g^a) and signs it with sk_A, B verifies the signature using pk_A. Compromised sk_B cannot forge this signature, preventing C from associating fake ephemeral keys with A.  \n\n### **Step 5: Key Confirmation and Entity Binding**  \nEnsure the protocol includes explicit key confirmation (e.g., A sends a hash of the shared session key K, signed with sk_A). B verifies the signature (using pk_A) to confirm K was established with A. If confirmation uses only K (e.g., encrypting a nonce), but no signature, C could forge confirmation if they derive K (e.g., if K depends solely on sk_B). However, if K derivation requires both A’s and B’s inputs (e.g., Diffie-Hellman: K = (g^a)^b), and A’s ephemeral key is authenticated via sk_A, C cannot derive K without A’s ephemeral key (a), even with sk_B.  \n\n### **Step 6: Known Security Models**  \nAssess alignment with KCI-resistance criteria in established models (e.g., Bellare-Rogaway, Canetti’s UC framework). These models require that compromising a party’s long-term key (e.g., B’s sk_B) does not enable impersonation of other honest parties (A) to that compromised party.  \n\n### **Conclusion**  \nThe protocol is **secure against KCI** if:  \n- Authentication of A to B relies on A’s sk_A (via signatures), not B’s sk_B.  \n- Ephemeral keys are bound to A’s identity using sk_A.  \n- Key confirmation explicitly ties the session key to A’s identity (via signatures).  \n\nOtherwise, if authentication depends on B’s key material or lacks proper binding, the protocol is **vulnerable to KCI**.  \n\n**Answer:** The protocol’s security against KCI depends on its authentication and key management design. If it authenticates A to B using A’s long-term private key (sk_A) via signatures (verified with A’s public key pk_A), binds ephemeral keys to A’s identity, and includes entity-specific key confirmation, it is secure against KCI. Conversely, if authentication relies on B’s compromised sk_B or lacks such protections, it is vulnerable.'
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+Output not in expected format: 'To address the problem, we analyze a hypothetical protocol with potential vulnerabilities in peer identity binding and key derivation.\n\n### 1. Session/Traffic Key Computation\nAssume a simplified protocol where session keys are derived using ephemeral Diffie-Hellman (DH) keys and nonces, but **peer identities are not included in the key derivation function (KDF)**. The protocol steps are:  \n- **Inputs**: Ephemeral private keys ($e_U$ for U, $e_V$ for V), ephemeral public keys ($E_U = e_U \\cdot G$, $E_V = e_V \\cdot G$), nonces ($N_U$ from U, $N_V$ from V).  \n- **Key Derivation**: Shared secret $S = e_U \\cdot E_V = e_V \\cdot E_U$ (since $E_V = e_V \\cdot G$ and $E_U = e_U \\cdot G$). Session key $K = \\text{KDF}(S, E_U, E_V, N_U, N_N)$, where KDF uses $S$, ephemeral public keys, and nonces but not peer identities.  \n\n### 2. Scenario Construction\nWe construct a scenario where honest parties U and V derive the same session key but associate it with different peer identities (X ≠ Y):  \n\n#### Message Trace:  \n**Step 1**: U initiates a session intending to connect to peer X.  \n- U generates $e_U$ (ephemeral private), $E_U = e_U \\cdot G$ (ephemeral public), and $N_U$ (nonce).  \n- U sends Msg1: $(E_U, N_U, \\text{ID}_U, \\text{intended\\_peer}=X)$ to X’s address (but due to network misrouting, this reaches V instead).  \n\n**Step 2**: V, an honest party intending to connect to peer Y, receives Msg1 and responds.  \n- V generates $e_V$ (ephemeral private), $E_V = e_V \\cdot G$ (ephemeral public), and $N_V$ (nonce).  \n- V sends Msg2: $(E_V, N_V, \\text{ID}_V, \\text{intended\\_peer}=Y)$ back to U (the sender’s address).  \n\n**Step 3**: U completes the session and associates K with X.  \n- U receives Msg2, extracts $E_V$, $N_V$, $\\text{ID}_V$, and $\\text{intended\\_peer}=Y$.  \n- U computes $S = e_U \\cdot E_V$ (shared secret) and $K = \\text{KDF}(S, E_U, E_V, N_U, N_V)$.  \n- U checks $N_U$ is echoed (valid) and $N_V$ is fresh (accepts session). Since the protocol does not require verifying $\\text{ID}_V$ matches its intended peer X, U associates $K$ with X.  \n\n**Step 4**: V completes the session and associates K with Y.  \n- V receives no further messages (protocol is two-message). It computes $S = e_V \\cdot E_U$ (same as U’s $S$).  \n- V computes $K = \\text{KDF}(S, E_U, E_V, N_U, N_V)$ (same inputs as U, so same $K$).  \n- V checks $N_V$ is fresh and $N_U$ (from Msg1) is valid (accepts session). Since V intended to connect to Y and the protocol does not require verifying the initiator’s identity ($\\text{ID}_U$) matches Y, V associates $K$ with Y.  \n\n### 3. Explanation of Acceptance and Identity Mismatch  \nBoth U and V accept the session because the protocol lacks cryptographic checks to bind the derived key to the actual peer identity. U verifies only that a response with fresh nonces was received, not that the responder is X. Similarly, V verifies only its own nonce freshness, not that the initiator is Y. Thus, U associates $K$ with its intended identity X, while V associates the same $K$ with its intended identity Y, even though they are communicating with each other ($X \\neq Y$).  \n\n### Conclusion  \nThe protocol **does not ensure unique and correct peer identity binding**. Honest parties can derive the same session key but associate it with different peer identities due to missing identity verification in the key exchange.  \n\n**Answer:** The protocol is vulnerable to peer identity mismatch, allowing honest parties U and V to derive the same session key while associating it with different identities X and Y. A concrete scenario exists as described.'
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+Output not in expected format: 'To achieve replay resistance in a protocol under an active adversary model (such as the Dolev-Yao adversary), ensuring that any message is accepted at most once by a recipient, the following core principles and mechanisms must be employed:\n\n### 1. **Authentication of Messages**  \nFirst, authenticate each message to verify its origin and integrity. This prevents an adversary from forging or altering messages. Use either:  \n- **Digital Signatures** (asymmetric cryptography): The sender signs the message with their private key, and the recipient verifies using the sender’s public key.  \n- **Message Authentication Codes (MACs)** (symmetric cryptography): Both parties share a secret key; the sender computes a MAC over the message, and the recipient re-computes and checks it.  \n\nAuthentication ensures the adversary cannot modify the message (including its replay-resistant component) without detection.\n\n### 2. **Unique Message Identifier (Nonce or Sequence Number)**  \nInclude a unique, unguessable value in each message to enforce one-time acceptance. This value must be covered by the authentication mechanism (i.e., included in the signed/MACed data).  \n\n- **Nonces**: Cryptographically random values generated by the sender (or recipient, for challenge-response) and included in the message. Nonces are unpredictable and unique per message.  \n- **Sequence Numbers**: Incremental counters agreed upon by both parties. They are deterministic but require careful handling (e.g., session IDs to reset sequences).  \n\n### 3. **Stateful Tracking at the Recipient**  \nThe recipient maintains state (e.g., a set or database) to track previously seen unique identifiers. For each incoming message:  \n- Verify authentication (signature/MAC).  \n- Check if the unique identifier (nonce/sequence) has already been processed.  \n- If new, accept the message and add the identifier to tracked state; otherwise, reject.  \n\n### 4. **Handling Active Adversary Threats**  \nThe adversary can intercept, delay, or inject messages. To counter this:  \n- **Nonces**: Use sufficiently large (e.g., 128+ bits) random values to minimize guessability.  \n- **Sequence Numbers**: Encrypt or sign sequence numbers to prevent prediction/manipulation. Pair with session IDs to reset sequences and avoid replay across sessions.  \n- **Freshness (Optional)**: Combine with timestamps (authenticated) to limit the validity window of messages, reducing the impact of delayed replays. Ensure clocks are synchronized or use a secure timestamping service.  \n\n### Example Protocol Design  \nConsider a protocol between Alice (sender) and Bob (recipient) using symmetric MACs:  \n\n1. **Shared Secret**: Alice and Bob share a secret key \\( K \\).  \n2. **Message Format**: Each message from Alice includes \\( (M, \\text{SessionID}, N_A, \\text{MAC}) \\), where:  \n   - \\( M \\): The actual payload.  \n   - \\( \\text{SessionID} \\): Unique per communication session (authenticated to prevent session hijacking).  \n   - \\( N_A \\): A fresh nonce (random value) generated by Alice.  \n   - \\( \\text{MAC} = \\text{HMAC}(K, \\text{SessionID} || N_A || M) \\): Authenticates the session, nonce, and payload.  \n3. **Bob’s Processing**:  \n   - Compute \\( \\text{HMAC}(K, \\text{SessionID} || N_A || M) \\) and verify against the received MAC.  \n   - Check if \\( \\text{SessionID} \\) is valid (e.g., newly created or previously established).  \n   - Check if \\( N_A \\) has been seen in the current session (using tracked state).  \n   - If all checks pass, accept \\( M \\), update tracked \\( N_A \\), and increment the session’s expected sequence (if using sequence numbers). Reject otherwise.  \n\n### Key Trade-offs  \n- **Stateful vs. Stateless**: Stateful tracking (storing nonces/sequences) is straightforward but requires memory. Stateless approaches (e.g., cryptographic accumulators) reduce storage but are more complex and may require trusted infrastructure.  \n- **Freshness vs. Overhead**: Timestamps add freshness but require clock synchronization. Nonces avoid this but need secure random generation.  \n\nBy integrating authentication, unique identifiers, and stateful tracking, the protocol ensures that even an active adversary cannot replay a message to be accepted by Bob more than once.  \n\n**Answer:** Replay resistance under an active adversary model is achieved by authenticating each message (via signatures or MACs), including a unique unguessable value (nonce or sequence number) in the authenticated data, and maintaining state at the recipient to reject messages with previously seen identifiers. This prevents adversaries from forging, altering, or replaying messages successfully.'
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+Output not in expected format: 'To determine session uniqueness, we analyze the protocol\'s session parameters, traffic key derivation, and potential for duplicate keys or transcripts. \n\nAssuming a protocol where session IDs are generated by the initiator without validation (e.g., the initiator can choose arbitrary session IDs) and traffic keys are derived solely from the session ID (e.g., \\( K = \\text{KDF}(SID) \\)):\n\n1. **Session Parameters**: Session IDs (SID) may be user-defined or not tied to handshake specifics. If the initiator reuses the same SID for two distinct sessions (intended to be separate, e.g., different times or peers), this SID is not fresh but chosen by the honest initiator.\n\n2. **Traffic Key Computation**: If traffic keys depend only on SID, then reusing SID directly causes identical traffic keys.\n\n3. **Attack Scenario**: \n   - **Session 1**: Initiator I starts a session with Responder R1, choosing SID = "SESSION1". The handshake proceeds normally, generating traffic key \\( K_1 = \\text{KDF}(\\text{"SESSION1"}) \\).\n   - **Session 2**: Initiator I starts another distinct session with Responder R2 (different peer or time) but mistakenly reuses SID = "SESSION1". The protocol does not validate SID uniqueness, so Responder R2 accepts it. Traffic key \\( K_2 = \\text{KDF}(\\text{"SESSION1"}) \\), which equals \\( K_1 \\).\n\n4. **Distinct Sessions**: These are genuinely different sessions as they involve distinct responders (R1 ≠ R2) and are logically separate (e.g., initiated at different times or for different purposes). The reuse of SID is accidental but allowed by the protocol, leading to shared traffic keys.\n\nThe protocol fails to ensure session uniqueness because honest parties can reuse session IDs, resulting in identical traffic keys for distinct sessions.\n\n<no>\nTraffic keys are derived from a session ID chosen by the honest initiator, which can be reused across distinct sessions, leading to identical traffic keys.</no>'
+
+---9: Channel Binding ---
+Result: yes
+Reasoning:
+The protocol ensures that any two sessions with the same final transcript must use the same parameters (na, nb, N). Since the transcript includes messages that uniquely determine na (from g^na in msg1), nb (from g^nb in msg2's decrypted content), and N (from msg2's decrypted content), the derived session keys K(A,B) = g^(nb*na) and K(B,A) = g^(na*nb) (which are the same due to commutativity) are uniquely determined by the transcript. Thus, same transcripts imply same peer identities (A and B), roles, and session keys, satisfying Channel Binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Static identities, such as those embedded in certificates (e.g., domain names or user identifiers), are typically transmitted in the clear during protocol handshakes. Without specific protocol details, assuming a common protocol where identities are not encrypted or obfuscated, adversaries can extract static identities from unencrypted messages, failing to satisfy Identity Hiding.

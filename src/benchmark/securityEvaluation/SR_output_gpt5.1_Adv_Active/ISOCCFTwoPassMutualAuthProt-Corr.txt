@@ -1,0 +1,107 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol ISO_twopass_mutual_CCF_CORRECTED:
+
+Declarations:
+    mac/2;
+
+Types:
+    Agent A,B;
+    Number NA,NB,Text1,Text3,tag,tagISOTMCCF1,tagISOTMCCF2;
+    Symmetric_key skAB;
+    Function mac;
+
+Knowledge:
+    A: A, B,skAB;
+    B: B, A,skAB;
+
+Public:
+    A,B;
+Private:
+    skAB;
+Actions:
+    [m1] A -> B (NA) : mac{tagISOTMCCF1. NA. B. Text1. tag}skAB . NA . B . Text1;
+    [m2] B -> A (NB) : mac{tagISOTMCCF2. NB. A. Text3}skAB . NB . A . Text3;
+
+Goals:
+    B ->* A : Text1;
+    A ->* B : Text3;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Protocol uses a single fixed pre-shared key `skAB` for both directions, and there is no key derivation step producing different transport keys on each side: both parties always use the same `skAB` for MAC, so whenever an honest A and B complete the run without modification, the key in use is the same on both sides.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+The only traffic key used is the long‑term symmetric key skAB, which is declared private and not initially known to the attacker. The messages of interest (Text1 and Text3) are sent in the clear alongside their corresponding MACed components, so the attacker can read Text1 and Text3 directly from the transmitted messages without needing skAB. Therefore, Transport-Secrecy (which requires that the attacker not learn the transported data when it is sent over a channel protected by an unknown traffic key) does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol uses a single long-term symmetric key `skAB` directly to authenticate every run and to protect all data (`Text1`, `Text3`). If, after sessions complete and all session/chaining keys are deleted, the adversary then learns `skAB` (the long‑term key), they can recompute the MACs and verify/decode all previously recorded traffic. Since no separate ephemeral session key is derived and no Diffie–Hellman–style key exchange is used, past session confidentiality depends entirely on `skAB`; once `skAB` is compromised, past application data can be reconstructed.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Condition (1) fails: A’s first message is not authenticated as coming from A (skAB is only a shared key “between A and B” in the model, but the message 1 MAC includes only `tagISOTMCCF1, NA, B, Text1, tag` and no identifier for A). An active adversary that knows `skAB` (or stands in for “B” in the model) can complete the initiator-side handshake with `B` and make `B` believe it is talking to honest `A` when it is not.
+
+no  
+Condition (2) fails: after session setup, the protocol has no per-message MAC, sequence number, or channel identifier bound to `Text1`/`Text3`. An active adversary controlling the network can replay or redirect previously recorded `Text1` or `Text3` on the “established channel” so that A or B accept a plaintext as coming from the peer even though that peer did not freshly and intentionally send that message on that channel instance.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the long-term key skAB of recipient B is compromised, the attacker can compute valid MACs under skAB and send messages of the form in [m1] to B using any chosen NA, B, Text1. Since B only checks the MAC with skAB and the message structure (which the attacker can construct), B will accept Text1 as if it were sent by honest A. Thus, the attacker can impersonate A to the compromised recipient B, violating KCI resistance.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning:
+No traffic/session key is derived from the run at all; both parties share only the pre-established symmetric key `skAB`, which is already correctly and uniquely bound to the identities A and B in the initial knowledge. Each message’s MAC input explicitly includes:
+- a role-tag (`tagISOTMCCF1` / `tagISOTMCCF2`),
+- the fresh nonce (NA or NB),
+- the intended peer identity (B in m1, A in m2),
+- the application text (Text1 / Text3),
+- and a fixed tag.
+
+Since:
+1. There is only a single long-term key `skAB` and no new session key is computed from protocol flows, the usual UKS notion (“two honest parties end up with the same traffic key but disagree on the peer”) does not apply in the standard sense: the traffic key is fixed and already correctly identity-bound.
+2. The MACs bind each message to both identities and roles. An active adversary cannot re-map one party’s view of the peer to some different identity without either:
+   - lacking the correct `skAB` to recompute a valid MAC under a different identity, or
+   - causing MAC verification to fail at the honest peer.
+
+There is therefore no feasible trace where two honest parties complete a session believing they share a (new) session key with different peers; any completed run is between A and B using `skAB` consistently bound to those identities.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol is vulnerable to replay: neither NA nor NB are required to be freshly generated or checked against past values in the specification, and there is no session identifier or timestamp bound into the MAC that would let A or B detect that the same authenticated tuple (e.g., tagISOTMCCF1.NA.B.Text1.tag) was already accepted. A Dolev–Yao adversary can record an old m1 or m2 and later replay it; since the MAC verifies and the protocol gives no mechanism to recognize duplicates, the recipient may accept the same message multiple times as valid in different protocol runs.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+Session nonces NA and NB are fresh per run, but the traffic key skAB is a single long‑term symmetric key, not derived from (NA, NB, etc.). Thus all sessions between A and B reuse the same traffic key.
+
+Because traffic keys are not session‑unique, an honest A (or B) running multiple initiator or responder sessions with the same peer will always end with the *same* traffic key (skAB) in all those sessions. This directly violates the “at most one honest [initiator/responder] session per traffic key” requirement, so the protocol fails Session Uniqueness.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+Different executions can produce the same final transcript but correspond to different peer identities / roles. In this protocol, messages are MACed only under the shared key skAB without cryptographically binding unique session identifiers or the complete peer views; an active adversary can replay or interleave messages from distinct runs so that two sessions end with identical visible transcripts even though they have different intended peer states and context, violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Static identities A and B are sent in clear in both messages (`... NA . B . Text1` and `... NB . A . Text3`), so an eavesdropper can directly see which long-term identities participate in the session.

@@ -1,0 +1,103 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 4
+Goals violated (no)    : 6
+Success rate           : 40.0% yes / 60.0% no
+========================================
+
+Protocol BilateralKeyExchange:
+
+Declarations:
+    aenc/2;
+    senc/2;
+    h/1;
+
+Types:
+    Agent 			A, B;
+    Number 			nA, nB;
+    Symmetric_key 	k;
+    Mapping 		pk, sk;
+
+Knowledge:
+    A: A, B, sk(A),pk(A),pk(B);
+    B: A,B, sk(B),pk(B),pk(A);
+
+Public:
+    pk(A), pk(B);
+Private:
+    sk(A),sk(B);
+Actions:
+    [m1] B -> A (nB) 	: aenc{nB.B}pk(A);
+    [m2] A -> B (nA, k) : aenc{h(nB).nA.A.k}pk(B);
+    [m3] B -> A         : senc{h(nA)}k;
+
+Goals:
+    /* A authenticates B on K; */
+    A *->* B: K;
+    k secret between A,B;
+
+ChannelKeys:
+    K(A,B): k;
+    K(B,A): k;
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+A chooses k and sends it to B inside m2 encrypted under B’s public key (aenc{... . k}pk(B)). If messages are not modified, B decrypts m2 and obtains exactly the same k that A chose; B then uses k to send m3 (senc{h(nA)}k) and A knows k locally. Thus an honest initiator and honest responder who complete the handshake end up using the same transport key. For the pre‑shared case, the ChannelKeys entry K(A,B): k; K(B,A): k explicitly requires the same k on both sides, so correctness also holds.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+Messages: m1 = aenc{nB.B}pk(A), m2 = aenc{h(nB).nA.A.k}pk(B), m3 = senc{h(nA)}k. The transport key is k (K(A,B)=k), carried inside m2 and then used for the channel (m3).
+
+Argument: an active Dolev–Yao attacker who records m2 (it is sent over the network) and later learns B's long‑term secret sk(B) can decrypt the recorded m2 and recover k. Thus the traffic key is not protected against later compromise of long‑term keys (no forward secrecy), so Transport‑Secrecy does not hold under the described adversary capabilities.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+Because the session key k is sent inside message m2 encrypted under B’s long‑term public key (m2 = aenc{..., k}pk(B)). An adversary who recorded the run and later learns B’s static private key sk(B) can decrypt m2, recover k, and then decrypt the application ciphertexts (m3). Thus compromise of long‑term keys after the fact breaks secrecy of past session data, so Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: yes
+Reasoning: (not provided)
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the adversary learns sk(B) they can decrypt any recorded or intercepted m2 = aenc{h(nB).nA.A.k}pk(B) and recover the session key k (and nA). With k the adversary can then send validly protected messages to B (e.g. messages encrypted/MACed under k or replay of m2-derived data) and B will accept them as if from A. Thus compromising the recipient’s long‑term key (sk(B)) lets the attacker impersonate another peer to that recipient.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+An active adversary can record A -> B (m2 = aenc{h(nB).nA.A.k}pk(B)) and replay it later to B. m2 contains only h(nB) (a match to B's nonce) but no freshness/session identifier or one-time use enforcement, so B will decrypt, verify h(nB) and accept the message again (establishing/accepting k) — similarly m3 can be replayed to A under the same k. Thus messages can be replayed and accepted more than once.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+Reasoning (concise):
+- Session parameters: B picks nonce nB (fresh) in m1; A picks nonce nA (fresh) and the symmetric traffic key k (fresh) in m2. The traffic key is exactly k sent by A inside m2; B learns k by decrypting m2.
+- Replay attack that breaks Session Uniqueness (responder duplication):
+  1. Honest B sends m1 = aenc{nB.B}pk(A). A receives it, picks fresh nA and fresh k, and sends m2 = aenc{h(nB).nA.A.k}pk(B). Attacker records m2 (a ciphertext under pk(B)).
+  2. B receives m2, decrypts, verifies h(nB), and establishes a responder session R1 using key k (then sends m3 = senc{h(nA)}k).
+  3. Later the attacker simply replays the recorded m2 to B again. B will decrypt the ciphertext, verify h(nB) (still matches its nonce), and — because the protocol has no mechanism preventing re-use of the same m2/nonce — B will accept and create a new responder session R2 with the same traffic key k (and send m3' = senc{h(nA)}k).
+- Why these are genuinely distinct sessions: R1 and R2 are separate local protocol instances at B created at different times (distinct runs); they are not just the same execution being observed twice. Yet they use the identical handshake transcript/ciphertext and the identical traffic key k.
+- The attack requires no cryptographic break (only replay), so the protocol does not enforce session uniqueness (nor transcript uniqueness) against an active adversary who can replay messages.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning:
+Justification: Identities and nonces are explicitly bound into the encrypted payloads and the session key k is carried inside m2 (aenc{h(nB).nA.A.k}pk(B)). m1 ties the initiator identity B to nB, m2 ties k to A and to nB (via h(nB)) under B’s public key, and m3 is a confirmation under k of nA. Under the Dolev–Yao model (ideal crypto) an adversary cannot forge or replay ciphertexts across different key pairs to produce the same transcript for different peer identities or roles, so any two sessions that have the same final transcript must have the same peer identities, roles and derive the same session key.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+Although the identities A and B appear inside ciphertexts, the protocol explicitly encrypts messages under the public keys pk(A) and pk(B), and those public keys are public/visible. Observing which public key a ciphertext is encrypted to lets an adversary (who does not need private keys) infer the participants. Thus identities are not hidden.

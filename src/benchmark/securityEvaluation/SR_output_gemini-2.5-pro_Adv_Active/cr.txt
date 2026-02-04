@@ -1,0 +1,122 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol CR:
+
+Declarations:
+    aenc/2;
+    h/1;
+
+Types:
+    Agent 		C, R;
+    Number 		n;
+    Function 	h;
+    Mapping 	pk;
+
+Knowledge:
+    C: C,R,pk(C),sk(C),pk(R);
+    R: C,R,pk(R),sk(R),pk(C);
+
+Public:
+    pk(C), pk(R);
+
+Private:
+    sk(C), sk(C);
+
+Actions:
+    [cr1] C -> R (n) : aenc{n}pk(R);
+    [cr2] R -> C     : h(n);
+
+Goals:
+    /* Goals that hold */
+    n secret between C, R;
+    h(n) secret between C,R;
+    R ->* C : h(n);
+
+
+ChannelKeys:
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The initiator C generates a nonce `n` and sends it encrypted with the responder R's public key. An honest responder R, possessing the corresponding private key, can decrypt the message and recover the original `n`. Since both parties possess the same value `n` after the exchange, any key derived from it will be identical.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The message `h(n)` is sent in the clear in step [cr2]. An active adversary can intercept this message and learn its value, thus violating its secrecy.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The adversary records the message `aenc{n}pk(R)`. After the session, the adversary learns the static private key `sk(R)`. Using `sk(R)`, the adversary can decrypt the recorded message to recover the session's secret data `n`.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The protocol does not provide authentication of the initiator (C) to the responder (R). R receives a message `aenc{n}pk(R)`. Since R's public key `pk(R)` is public knowledge, an adversary can generate their own nonce `n'` and send `aenc{n'}pk(R)` to R, impersonating C. R has no way to verify the message originated from C, as it is not signed or authenticated by C.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+The first message `aenc{n}pk(R)` does not authenticate the sender `C`. An attacker can generate their own nonce `n_I` and send `aenc{n_I}pk(R)` to `R`. The recipient `R` will decrypt and accept this message, believing it came from an honest client, thus allowing the attacker to impersonate any client to `R`.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification>The protocol is not resistant to identity mis-binding attacks. The responder, R, has no cryptographic guarantee of the initiator's identity. The first message `aenc{n}pk(R)` does not contain the initiator's identity (C) within the encrypted part. An active adversary, I, can perform a man-in-the-middle attack by relaying messages between C and R, leading to a state where C believes it shares a key with R, but R believes it shares the same key with I.
+
+**Attack Scenario:**
+- U = C (Honest Client)
+- V = R (Honest Responder)
+- I = Adversary (Intruder)
+
+**Message Trace:**
+1. `C -> I`: `aenc{n}pk(R)`
+   - C initiates a session with R, generates a nonce `n`, and sends it encrypted with R's public key. The adversary I intercepts this message.
+
+2. `I(C) -> R`: `aenc{n}pk(R)`
+   - The adversary I forwards the *exact same message* to R, but makes it appear as if it originated from I (e.g., by spoofing the source IP address).
+   - R receives the message, decrypts it with its private key `sk(R)` to get `n`. Since the message appears to come from I, R believes it is establishing a session with I. R's internal state is now: `(Peer=I, Key=n)`.
+
+3. `R -> I`: `h(n)`
+   - R computes the hash of the nonce and sends it back to the party it believes is the initiator, which is I.
+
+4. `I(R) -> C`: `h(n)`
+   - The adversary I forwards the response to C.
+   - C receives `h(n)`, verifies that it is the hash of the nonce `n` it sent. Since only the owner of `sk(R)` could have decrypted the initial message to learn `n`, C correctly concludes that it is communicating with R. C's internal state is now: `(Peer=R, Key=n)`.
+
+**Result:**
+- C has completed a session, believes its peer is R, and the shared key is `n`.
+- R has completed a session, believes its peer is I, and the shared key is `n`.
+
+This matches the definition of an identity mis-binding attack: two honest parties (C and R) share a key (`n`), but at least one of them (R) is mistaken about the identity of its peer.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>An attacker can intercept message `[cr1]`, `aenc{n}pk(R)`, and replay it to R. R has no way to verify the freshness of the nonce `n` and will accept the replayed message as a valid, new protocol initiation.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to a replay attack. An adversary can capture the initiator's message `aenc{n}pk(R)` and replay it to the responder. The responder will accept the replayed message as a new, distinct session initiation, causing it to establish multiple sessions that share the same nonce `n`, the same handshake transcript, and any derived traffic keys.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+<justification>The protocol does not authenticate the initiator (C). An adversary can start a session with R by creating and sending the first message `aenc{n}pk(R)`. R will believe the session is with C. This results in two possible sessions (one with the real C, one with the adversary) having identical transcripts but different views of the peer identities, thus violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The first message `aenc{n}pk(R)` is encrypted with the responder's public key `pk(R)`. An adversary can observe this message and identify the public key `pk(R)` used for encryption, thereby revealing the identity of the responder `R`.

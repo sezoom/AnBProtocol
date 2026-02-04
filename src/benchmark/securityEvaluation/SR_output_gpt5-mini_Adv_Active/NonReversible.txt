@@ -1,0 +1,97 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 4
+Goals violated (no)    : 6
+Success rate           : 40.0% yes / 60.0% no
+========================================
+
+Protocol NonReversible:
+
+Declarations:
+    senc/2;
+    f/2
+
+Types:
+    Agent A,B;
+    Number NA,NB;
+    Data    tagNonReversible1,tagNonReversible2,tagNonReversible3,tagNonReversible4,tagNonReversible5,tagNonReversible6,tagNonReversible7;
+    Symmetric_key skAB;
+    Function f;
+
+Knowledge:
+    A: A, B, skAB;
+    B: B, A, skAB;
+
+Public:
+A,B;
+Private:
+
+Actions:
+    [m1] B -> A (NB)        : tagNonReversible1 . B . NB;
+    [m2] A -> B (NA . K)    : tagNonReversible2 . A .
+                               senc{ tagNonReversible3 . f{tagNonReversible6, NB} . NA . A . K }skAB;
+    [m3] B -> A             : tagNonReversible4 . B .
+                               senc{ tagNonReversible5 . f{tagNonReversible7, NA} }K;
+
+Goals:
+    A *->* B : NA;
+    B *-> A : NB;
+    K secret between A,B;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+K is carried by A inside senc{...}skAB in m2, so honest B decrypts and recovers the exact K A chose; B then uses that K to form m3 (senc{...}K), and A only accepts/decrypts m3 with the same K (verifying f(tag7,NA)). With skAB secret and no message modification, both honest parties therefore end up using the same transport key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+m1 = tagNonReversible1 . B . NB (sent in clear);
+m2 = tagNonReversible2 . A . senc{ tagNonReversible3 . f{tagNonReversible6, NB} . NA . A . K }skAB (carries NA and the session/traffic key K inside encryption under skAB);
+m3 = tagNonReversible4 . B . senc{ tagNonReversible5 . f{tagNonReversible7, NA} }K (protected with traffic key K).
+
+Traffic key = K. An attacker who records m2 and later learns the long‑term key skAB (the model allows post‑compromise of keys) can decrypt m2 to obtain K and then decrypt m3, so transport secrecy is not ensured.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The session key K is sent inside message m2 encrypted under the long-term pre-shared key skAB. The adversary can record m2 during the run and, per the model, later learn skAB. With skAB they can decrypt the recorded m2, recover K, and then decrypt m3 (and any application data). Because compromise of the long-term key allows recovery of past session keys, the protocol does not provide forward secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+K (and NA) are sent in the clear in m2, so an active adversary observing m2 learns K and NA and can compute f{tag7,NA} and produce m3 = tag4 . B . senc{tag5 . f{tag7,NA}}_K without B’s involvement. Thus A can be made to accept a message apparently from B that B never sent — mutual authentication is violated.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the recipient's long-term symmetric key skAB is compromised the attacker can impersonate A to B. The attacker learns NB (B sends it in m1 in the clear or the attacker can trigger/intercept a B run), and knowing skAB can construct the encrypted blob in m2 containing f(tag6,NB), any NA and any K, and send tag2 . A . senc{...}skAB to B. B will accept it as coming from A and use the attacker-chosen K (the attacker also knows K since they created the ciphertext). Thus compromise of skAB enables impersonation of A to B (a KCI attack).
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: yes
+Reasoning:
+m2 contains f(tagNonReversible6, NB) encrypted under the long‑term key skAB, so B can check that any incoming m2 is tied to the NB it previously sent in m1; m3 is encrypted under the session key K and contains f(tagNonReversible7, NA), so A will only accept a correct m3 tied to the NA/K it issued. An active attacker who records messages cannot produce new valid m2 or m3 (they lack skAB and K) and simple replay of an old ciphertext will be detected because the nonces (NB, NA) will not match the fresh session state. (Caveat: if skAB or K is later compromised, recorded ciphertexts can be decrypted/replayed — under key compromise the replay resistance no longer holds.)
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+K (the traffic key) is chosen by the initiator A (it is carried as K inside the ciphertext in m2) rather than being derived uniquely from both parties' fresh nonces. Nothing in the protocol forces K to be fresh/unique per logical session or ties it cryptographically to a unique transcript. Therefore either (a) an honest initiator who (mis)uses the same K in two runs will produce two distinct initiator sessions that share the same traffic key, or (b) an attacker who records an m2 (which contains K encrypted under skAB) can replay it to cause multiple responder session instances at B to accept the same decrypted K (e.g. by replaying m2 after retransmitted m1 or otherwise provoking B to process the same ciphertext again). In short, K is not bound to unique session identifiers or derived from both nonces, so session uniqueness can be violated.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The protocol sends static identities in the clear: m1 includes B as an explicit atom (tagNonReversible1 . B . NB), m2 includes A in the clear (tagNonReversible2 . A . ...), and m3 again includes B in the clear (tagNonReversible4 . B . ...). An active Dolev–Yao adversary observing the session (without any private keys) can read these plaintext identity atoms and therefore learn which long-term identities participate.

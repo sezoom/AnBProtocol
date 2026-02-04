@@ -1,0 +1,152 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 2
+Goals violated (no)    : 8
+Success rate           : 20.0% yes / 80.0% no
+========================================
+
+Protocol Simple-Nonce-KDF:
+
+Declarations:
+    senc/2;
+    kdf/2;
+
+Types:
+    Agent A,B;
+    Number NA,NB;
+    Data tagACK;
+    Function kdf;
+
+Knowledge:
+    A:  A, B;
+    B  : A, B;
+
+Public:
+A,B;
+Private:
+
+Actions:
+    [step1] A -> B (NA) : NA;
+    [step2] B   -> A (NB): NB;
+    [step3] A -> B       : senc{ tagACK }kdf(NA, NB);
+
+Goals:
+
+
+ChannelKeys:
+    K(A,B): kdf(NA,NB);
+    K(B,A): kdf(NA,NB);
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both the initiator (A) and the responder (B) compute the transport key using the same inputs: the nonce NA (sent by A and received by B) and the nonce NB (sent by B and received by A). Since they both use the same deterministic function `kdf` on the same inputs `(NA, NB)`, they will derive the identical key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The attacker intercepts the nonces NA and NB from the first two messages. Since these nonces are sent in cleartext, the attacker can compute the traffic key `kdf(NA, NB)` and use it to decrypt the third message.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+<justification>The session key `kdf(NA, NB)` is derived entirely from the nonces `NA` and `NB`. An active adversary can observe these nonces as they are transmitted in the clear in steps 1 and 2. The adversary can then compute the session key and decrypt the application data message from step 3, violating the secrecy of the session's data.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification>The initiator A cannot verify the origin of the nonce NB in step 2. An active adversary can intercept A's initial message (NA), substitute its own nonce (NI) for NB, and send it to A. A will then complete the handshake, believing it has established a channel with B, when in fact B has not participated in the protocol run at all.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+<justification>The protocol provides no authentication. An attacker can initiate a session with B, pretending to be A. The attacker intercepts the nonces NA and NB, which are sent in the clear, computes the session key kdf(NA, NB), and then sends the final encrypted message to B. B will accept the session, believing it is communicating with A. The premise of KCI (compromising a long-term key) is not applicable as there are no long-term keys, but the protocol is fundamentally insecure against impersonation.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+<justification>The protocol is not secure because the identities of the participants are not included in the key derivation. The session key is computed as `kdf(NA, NB)`, which allows an adversary to initiate two parallel sessions (e.g., A with M, and M(A) with B) and relay the nonces, causing A and B to compute the same key while A believes the peer is M and B believes the peer is A.
+
+**1. Key Computation Analysis**
+
+The session key is computed by both parties as `kdf(NA, NB)`. The inputs are solely the two nonces exchanged during the protocol run. The identities of the initiator (A) and the responder (B) are not used as inputs to the key derivation function.
+
+**2. Attack Scenario**
+
+An active adversary, Mallory (M), can mount an identity mis-binding attack. The scenario involves two honest parties, A and B. A intends to establish a key with M, while M impersonates A to establish a key with B.
+
+*   **Honest Party U:** Alice (A)
+*   **Intended Peer X:** Mallory (M)
+*   **Honest Party V:** Bob (B)
+*   **Believed Peer Y:** Alice (A)
+
+The condition for the attack is met since `X` (Mallory) is not `V` (Bob).
+
+**3. Concrete Message Trace**
+
+1.  `A -> M : NA`
+    *   Alice initiates a session with Mallory and sends her nonce `NA`.
+
+2.  `M(A) -> B : NA`
+    *   Mallory intercepts `NA`. She starts a new session with Bob, pretending to be Alice, and forwards `NA`.
+
+3.  `B -> M(A) : NB`
+    *   Bob believes Alice started a session. He generates his nonce `NB` and sends it back to the party he thinks is Alice (but is actually Mallory).
+
+4.  `M -> A : NB`
+    *   Mallory intercepts `NB` and forwards it to Alice, as if it were her own response.
+
+5.  `A -> M : senc{ tagACK }kdf(NA, NB)`
+    *   Alice now has `NA` and `NB`. She computes the key `K = kdf(NA, NB)` and completes her session with Mallory by sending the encrypted acknowledgement.
+
+6.  `M(A) -> B : senc{ tagACK }kdf(NA, NB)`
+    *   Mallory also knows `K = kdf(NA, NB)`. She can intercept Alice's final message and forward it to Bob to complete the session Bob thinks he has with Alice.
+
+**Explanation of Acceptance and Mismatched Views:**
+
+*   **Alice's View:** Alice successfully completes the protocol. She sent `NA`, received `NB`, and sent the final message. She believes she shares the key `K = kdf(NA, NB)` with **Mallory**.
+*   **Bob's View:** Bob also successfully completes the protocol. He received `NA`, sent `NB`, and received the final encrypted message. He believes he shares the key `K = kdf(NA, NB)` with **Alice**.
+
+Both parties accept because the protocol flow is completed from their perspective. However, they have derived the exact same session key but have different beliefs about who their communication partner is. This is a classic Unknown Key-Share (UKS) attack.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+<justification>An adversary can record the first message `NA` from a legitimate session initiated by A. The adversary can then start a new session with B by replaying this recorded `NA`. B will accept this replayed nonce as a valid start for a new session, as there is no mechanism for B to verify the freshness or origin of the first message.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+<justification>The protocol is vulnerable to an unknown key-share (UKS) attack, which violates session uniqueness. An adversary can cause two distinct honest initiator sessions to compute the same traffic key.
+
+**Attack Scenario:**
+
+1.  Honest initiator `A` starts a session with `B`. `A` generates a fresh nonce `NA` and sends it.
+    - `A -> I(B): NA` (Adversary `I` intercepts)
+2.  Honest initiator `C` starts a session with `D`. `C` generates a fresh nonce `NC` and sends it.
+    - `C -> I(D): NC` (Adversary `I` intercepts)
+3.  The adversary forwards `NC` to `A` as if it were the nonce from `B`.
+    - `I(B) -> A: NC`
+4.  The adversary forwards `NA` to `C` as if it were the nonce from `D`.
+    - `I(D) -> C: NA`
+5.  `A` computes its traffic key as `K = kdf(NA, NC)`.
+6.  `C` computes its traffic key as `K' = kdf(NC, NA)`.
+
+**Violation:**
+
+-   We have two genuinely distinct honest initiator sessions: one started by `A` (intending to talk to `B`) and another by `C` (intending to talk to `D`).
+-   Both sessions compute the same traffic key (`K = K'`).
+-   This violates the rule that "For any given traffic key, there is at most one honest initiator session... using that key." Here, two honest initiator sessions use the same key. The root cause is the lack of authenticated identities in the handshake messages and key derivation.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+justification: An adversary can perform a man-in-the-middle attack by relaying messages between A and B. This results in two sessions (one at A, one at B) with the identical transcript `(NA, NB, senc{tagACK}kdf(NA,NB))`. However, A's view of the session is `(peer=B, role=initiator)` while B's view is `(peer=A, role=responder)`. Since the views are different for the same transcript, channel binding is violated.
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning: (not provided)

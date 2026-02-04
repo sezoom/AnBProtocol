@@ -1,0 +1,96 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol Five:
+
+Declarations:
+    h/1;
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number n;
+    Data m;
+    Function h;
+    Symmetric_key kAB; 
+
+Knowledge:
+    A : A, B, kAB;
+    B : A, B, kAB;
+Public:
+    A,B;
+Private:
+    kAB;
+
+Actions:
+    [p1] A -> B (n) : senc{ A . B . n . h(n) }kAB;
+    [p2] B -> A (m) : senc{ m }kAB;
+    [p3] A -> B     : senc{ h(m) }kAB;
+
+Goals:
+    B -> A : n;
+    A -> B : m;
+    n secret between A,B;
+    m secret between A,B;
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Responder B learns `n` only by successfully decrypting `senc{A.B.n.h(n)}kAB` using the pre-shared key `kAB`; initiator A and responder B both send and receive only ciphertexts encrypted under this same `kAB`. Since there is a single pre-shared symmetric key and no key-derivation step depending on nonces, whenever both honest parties complete the protocol (and messages are not modified), they necessarily use the same `kAB` for all transport data, so correctness (same key on both sides) holds.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic key kAB is a long-term symmetric key shared by A and B. All transport messages (senc{A.B.n.h(n)}kAB, senc{m}kAB, senc{h(m)}kAB) are encrypted under kAB. In the active adversary model with post-compromise key revelation (the adversary may later corrupt keys and learn kAB), previously recorded ciphertexts can then be decrypted. Since n and m are directly included in those ciphertexts (not derived via one‑way functions), the adversary learns both n and m after corruption. Thus, secrecy of n and m does not hold under the stated model.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol uses a single long-term symmetric key kAB to encrypt all session messages (n, m, h(m)). Under the given model, after a session ends and all session keys are deleted, the adversary is allowed to learn all static private keys and any pre-shared keys—here, that includes kAB. With kAB and a recorded transcript, the adversary can decrypt all past ciphertexts and recover n and m. Therefore, past session data is not protected once kAB is compromised, so Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Condition (1) fails: an active adversary who knows kAB (e.g., via later key compromise) can replay an old [p1] message or start a new run pretending to be A or B; the protocol has no mechanism (like unique, peer‑bound nonces or identities in later messages) that lets the honest party distinguish a fresh run with the intended peer from a replay or impersonation.
+
+no  
+Condition (2) fails: there is no binding of messages m to the session in [p2] and [p3] beyond encryption under kAB; an adversary who learns kAB later can decrypt prior traffic, modify m, re-encrypt, and replay it as if sent by B to A (or by A to B), so A (or B) may accept a plaintext as coming from the peer when that peer did not intentionally send that specific message in that run.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises B’s long‑term key kAB, they can decrypt and forge all messages protected by kAB. In particular, they can start a new run directly with B, sending `senc{ A . B . n . h(n) }kAB` for any chosen n and later `senc{ h(m) }kAB`, causing B to accept n and m as if they came from A, even though A never participated. This is exactly a KCI failure: B (the compromised recipient) can be made to accept data as if from honest A.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+Traffic keys are static (the pre-shared kAB) and not bound to any agreed peer identity within the protocol messages. The ciphertext in p1 includes both A and B, but this is encrypted under kAB, which by assumption is already shared only between A and B. Because key establishment and identity binding rely solely on a pre-established symmetric key (kAB) and not on any fresh, identity-dependent computation (e.g., DH involving identities), if the same symmetric key kAB were ever (mis)used across different pairs or roles, then two honest parties could legitimately derive and accept the same traffic key while each associates it with a different peer identity. Thus the protocol does not provide cryptographic protection against identity mis-binding / UKS in the presence of cross-identity key reuse or key-distribution mistakes.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+A recorded `(p2) B -> A : senc{ m }kAB` can be replayed by the adversary in a later session, and A has no session-specific nonce, timestamp, or binding to distinguish old `m` from a fresh one. Thus A can accept the same `m` ciphertext multiple times across sessions as valid/fresh.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol uses only a single long-term symmetric key kAB as the traffic key for all sessions; there is no derivation of a fresh traffic key from session-specific parameters such as n or m. Thus any two initiator or responder sessions between A and B always use the same traffic key kAB, violating the “at most one honest session per traffic key” requirement.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The final transcript does not bind the parties’ identities or roles to the session state: all messages are encrypted only under the long-term key kAB, with no fresh session key or unique session identifier derived and agreed at the end. Two distinct sessions between the same parties using the same n and m would yield identical final transcripts but arise from different runs (e.g., replay), so equal transcripts do not guarantee the same session instance or fresh session keys, violating channel binding.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+A’s and B’s static identities appear in message [p1] inside `senc{ A . B . n . h(n) }kAB`. Although they are not sent in clear, they are encrypted with the static long‑term symmetric key `kAB`. Once an adversary later corrupts `kAB` (as allowed by the model), they can decrypt recorded traffic and directly learn which long‑term identities participated in that session. This violates the stated identity‑hiding requirement.

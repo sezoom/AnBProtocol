@@ -1,0 +1,93 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 5
+Goals violated (no)    : 5
+Success rate           : 50.0% yes / 50.0% no
+========================================
+
+Protocol ISO_twopass_symm:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number NB;
+    Data    Text2,tagITS1,tagITS2;
+    Symmetric_key skAB;
+
+
+Knowledge:
+    A: A, B, skAB;
+    B: B, A, skAB;
+
+Public:
+    A,B;
+Private:
+    skAB;
+Actions:
+    [m1] B -> A (NB) : tagITS1 . NB;
+    [m2] A -> B      : senc{ tagITS2 . NB . B . Text2 }skAB;
+
+Goals:
+    B ->* A : Text2;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both parties use the pre-shared symmetric key skAB: A encrypts the payload with skAB and B decrypts with skAB. If both are honest and messages are not modified, decryption succeeds and they therefore use the same transport key (skAB), so the goal holds.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+m1: B -> A sends NB in the clear.  
+m2: A -> B sends the transport message senc{ tagITS2 . NB . B . Text2 }skAB. The traffic key is skAB. skAB is declared private and only A and B initially know it. Under the Dolev–Yao model the attacker can intercept/replay/modify messages but cannot break ideal cryptography or decrypt/synthesize ciphertexts without the key. Therefore Text2 (inside the encrypted transport message) remains secret whenever endpoints are honest and the attacker does not initially know skAB.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+Because A encrypts the application data with a long-term pre-shared symmetric key skAB (senc{...}skAB). An active Dolev–Yao adversary can record message m2 during the run and, after the session ends, learn the static key skAB (the model allows post-session compromise of long-term keys). Knowing skAB lets the adversary decrypt the recorded ciphertext and recover Text2, so the protocol does not provide forward secrecy.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The first message (tagITS1 . NB) is sent in plaintext and unauthenticated, so an active adversary can inject or spoof that message as coming from B. An honest A may therefore accept NB as from B (and proceed), even though B did not participate — violating the mutual-authentication conditions.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker learns the recipient's long-term symmetric key skAB (KCI), they can intercept B's plaintext m1 (tagITS1.NB), obtain NB, then forge m2 = senc{tagITS2 . NB . B . Text2}skAB and send it to B. B will decrypt, see the expected NB and identity B, and accept Text2 as from A. The protocol has no keying material or proof bound to A alone, so compromise of skAB lets the attacker impersonate A to B.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning: (not provided)
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+An active attacker can replay the encrypted reply and make B accept it again. In a normal run B -> A sends NB and A -> B replies with senc{tagITS2 . NB . B . Text2}skAB. The ciphertext can be recorded and replayed later to B (or B’s original NB can be replayed to A to force new identical replies). B only checks the NB inside the ciphertext and there is no mechanism to mark a nonce/ciphertext as already used (no timestamps/session identifiers or nonce-invalidation). Thus an honest recipient can accept the same valid message more than once.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol re-uses the long-term symmetric key skAB directly as the transport/traffic key (there is no key-derivation or per-session key material). Therefore any two honest sessions between A and B (initiator or responder) will use the same traffic key skAB — violating the “at most one honest session per traffic key” requirement.
+
+Concrete examples:
+- Traffic-key reuse: B starts session S1 (sends NB1), A replies with senc{tagITS2.NB1.B.Text2}skAB. Later B starts a distinct session S2 (sends NB2), A replies with senc{tagITS2.NB2.B.Text2}skAB. S1 and S2 are distinct runs but both use the same traffic key skAB.
+- Handshake-transcript duplication by replay: adversary replays B’s m1 = tagITS1.NB to A twice. A (honest) will spawn two distinct responder runs R1 and R2 and produce the same ciphertext senc{tagITS2.NB.B.Text2}skAB for each run (senc is modeled deterministically in the symbolic model). The network transcripts (m1,m2) for R1 and R2 are identical, yet they are separate protocol sessions on A’s side.
+
+Both attacks are feasible under the Dolev–Yao model (network replay/duplication, no fresh per-session key derivation). Thus the protocol does not satisfy Session Uniqueness.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning: (not provided)
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning: (not provided)

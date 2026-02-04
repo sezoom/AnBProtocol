@@ -1,0 +1,112 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 0
+Goals violated (no)    : 10
+Success rate           : 0.0% yes / 100.0% no
+========================================
+
+Protocol DenningSaccoPub:
+
+Declarations:
+    aenc/2;
+
+Types:
+    Agent 			A, B, S;
+    Number 			tA;
+    Symmetric_key 	kAB;
+    Mapping 		pk, sk;
+
+Knowledge:
+    A: A,B, S,pk(A),sk(A), pk(S),pk(B);
+    B: A,B, S,pk(B),sk(B), pk(S),pk(A);
+    S: S,A, B, pk(S),sk(S),pk(A), pk(B);
+
+Public:
+    A,B,S,pk(A), pk(B), pk(S);
+
+Private:
+    sk(A), sk(B), sk(S);
+
+Actions:
+    [m1] A -> S            	: A.B;
+    [m2] S -> A            	: aenc{A.pk(A)}sk(S).
+							  aenc{B.pk(B)}sk(S);
+    [m3] A -> B (kAB, tA)	: aenc{A.pk(A)}sk(S).
+							  aenc{B.pk(B)}sk(S).
+							  aenc{ aenc{kAB.tA}sk(A) }pk(B);
+
+Goals:
+    B ->* A : kAB;
+    kAB secret between A, B;
+
+ChannelKeys:
+    K(A,B): kAB;
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: no
+Reasoning:
+The responder cannot recover `kAB` from `[m3]`: the third component is `aenc{ aenc{kAB.tA}sk(A) }pk(B)`, i.e., `kAB` is inside an encryption with `sk(A)` (A’s private key). Since B does not know `sk(A)`, B cannot decrypt to obtain `kAB`, so they cannot both end up using the same transport key even with no message modification.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The transport message on channel **A -> B (kAB, tA)** is the entire payload of **[m3]**, and the traffic key for that channel is **kAB** (from `ChannelKeys: K(A,B): kAB`). Since `kAB` is sent inside the transport message itself (nested under `aenc{ aenc{kAB.tA}sk(A) }pk(B)`), an active attacker can record **[m3]** and later “corrupt keys after the fact” by obtaining **sk(B)**, then decrypt with `sk(B)` to learn `kAB`. Thus the attacker can eventually derive the traffic key and retroactively decrypt recorded traffic, violating Transport‑Secrecy under the stated model.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+after the session the adversary learns sk(A), sk(B), sk(S). from a recorded run, they decrypt the third component of m3 with sk(B) to obtain `aenc{kAB.tA}sk(A)`, then decrypt that with sk(A) to recover `kAB` (and `tA`). thus past application/session data protected under `kAB` becomes recoverable, so forward secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+B has no evidence that A actually participated in the run: message [m3] contains only S’s signatures on public keys and then an encryption under pk(B) of a signature under sk(A), but B cannot verify that inner signature because it is encrypted and B has no guarantee it originated from A (an active adversary can initiate [m1] with A’s name, receive [m2], choose kAB,tA, and forward [m3] to B). Thus B may complete believing it talked to A although A did not participate, violating mutual authentication.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises **sk(B)**, they can impersonate **A to B** by choosing any fresh `k* , t*` and sending to `B`:
+`aenc{A.pk(A)}sk(S) . aenc{B.pk(B)}sk(S) . aenc{ aenc{k*.t*}sk(A) }pk(B)`.  
+Because `B` can decrypt the last component with `sk(B)` and cannot check the inner “signature” `aenc{…}sk(A)` (it’s just encryption under `sk(A)`, and `B` does not know `sk(A)`), `B` will accept `k*` as the session key “from A” even though A never sent it. This is a KCI impersonation of A to the compromised recipient B.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The traffic key kAB is not derived; it is chosen by A and then sent to B inside `aenc{ aenc{kAB.tA}sk(A) }pk(B)`. The key is not cryptographically bound to both endpoint identities/roles in the key-confirming/authenticated part: the signed inner payload contains only `(kAB, tA)` (no `B`, no `A↔B` context), and B’s acceptance is based on A’s signature plus possession of S’s “certificates”, which are just `Sign_S(A,pk(A))` and `Sign_S(B,pk(B))` and do not bind A to B or to this session.
+
+Concrete UKS trace (active adversary M, with long-term key compromise after the run):
+1. A → S : `A.B`
+2. S → A : `Sign_S(A,pk(A)) . Sign_S(B,pk(B))`
+3. A → B : `Sign_S(A,pk(A)) . Sign_S(B,pk(B)) . Enc_pk(B)( Sign_sk(A)(kAB,tA) )`
+   (B accepts and associates `kAB` with peer “A”.)
+
+After recording (3), M later corrupts `sk(B)` (allowed “after the fact”), decrypts the third component, learns `Sign_sk(A)(kAB,tA)` and hence `kAB`, then initiates a new run with A acting as responder/peer:
+4. M → A : `Sign_S(A,pk(A)) . Sign_S(B,pk(B)) . Enc_pk(A)( Sign_sk(B)(kAB,tA') )`
+(using the recovered `kAB`, choosing any fresh `tA'`, and signing with `sk(B)` after corruption)
+
+A verifies S’s signatures to obtain `pk(B)` and verifies `Sign_sk(B)(kAB,tA')`, so A accepts `kAB` as shared with peer “B”, while B already accepted the same `kAB` as shared with peer “A” from step (3). Thus both honest parties end up with the same traffic key but their peer bindings differ across sessions due to missing identity/role binding to the key in the authenticated payload, enabling an unknown key-share style mis-binding under the given adversary capabilities.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+Because message [m3] can be replayed: an attacker who records a valid `A -> B` ciphertext containing `aenc{ aenc{kAB.tA}sk(A) }pk(B)` can later resend the exact same [m3] to B. B has no mechanism (no nonce/challenge from B, no session identifier, no freshness check on `tA`, no replay cache modeled) to distinguish a new run from a replay, so B may accept the same `kAB` again in a “new” session, violating “accepted at most once by a given recipient.”
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+Because the protocol has no session identifier and the handshake messages are replayable and independent of any fresh randomness from S, an active adversary can duplicate a single run into multiple distinct sessions with the same traffic key and/or the same handshake transcript. Concretely: A generates one fresh kAB,tA and sends \[m3\] to B; the adversary replays the exact same \[m3\] to B a second time. B (as responder) can accept both as two distinct sessions (e.g., two separate invocations) since nothing in the transcript binds it to a unique run, and both sessions end with the same traffic key kAB and identical transcript. Similarly, the adversary can replay \[m2\] from S to A multiple times causing multiple initiator-side sessions to proceed with the same server “certificates” and (if A reuses the same chosen kAB,tA for those invocations or the adversary triggers duplicate send paths) multiple initiator sessions can also share the same transcript/key. Thus Session Uniqueness fails due to replay-based session duplication/merging.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+Channel binding fails because the protocol does not bind the *session view* (peer identities/roles) to the key derivation: the session key `kAB` is chosen by `A` and sent inside `aenc{ aenc{kAB.tA}sk(A) }pk(B)` without any contribution from `B` or from `S`, and without a nonce/challenge from `B` or explicit inclusion of `B` in the signed inner material. An active adversary can replay `[m3]` from an old run (or reflect it into another run) to make `B` accept the same `kAB` under a different local session context (different run/role state), yielding the same final transcript for the accepting session but a mismatched session view.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+[m1] sends `A.B` in the clear, directly revealing both participants’ static identities to any passive/active observer. Additionally, [m2] and [m3] include `aenc{A.pk(A)}sk(S)` and `aenc{B.pk(B)}sk(S)` which also explicitly encode the identities and their public keys in observable ciphertext structure (even without knowing `sk(S)`), so the session is not identity-hiding.

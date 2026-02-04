@@ -1,0 +1,117 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 3
+Goals violated (no)    : 7
+Success rate           : 30.0% yes / 70.0% no
+========================================
+
+Protocol ISO_twopass_mutual_symm:
+
+Declarations:
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number NA,NB;
+    Data    Text1,Text2,Text3,tag,tagITMS1,tagITMS2;
+    Symmetric_key skAB;
+
+Knowledge:
+    A : A, B, skAB;
+    B : A, B, skAB;
+
+
+Public:
+    A,B;
+Private:
+    skAB;
+
+Actions:
+    [m1] A -> B (NA) : senc{ tagITMS1 . NA . B . Text1 . tag }skAB;
+    [m2] B -> A (NB) : senc{ tagITMS2 . NB . A . Text3 }skAB;
+
+Goals:
+    B ->* A : Text3;
+    A ->* B : Text1;
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both parties use the same pre-shared symmetric key skAB to encrypt and decrypt messages (no session key derivation). If both are honest and messages are unmodified they will successfully decrypt the ciphertexts with skAB and obtain the same Text1/Text3 values, so the transport data key is the same on both sides.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning: (not provided)
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol encrypts all application data directly with the long-term symmetric key skAB (no ephemeral/session keys or DH exchange). Under the stated adversary model the attacker may record the ciphertexts and later learn all pre-shared/static keys (including skAB); with skAB they can decrypt the recorded senc{...} messages and recover Text1 and Text3. Therefore forward secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+The responder's message m2 does not include the initiator's nonce NA (or any value tying the response to the specific m1), so an attacker can replay a previously observed m2 to A. A will decrypt and accept Text3 as coming from B even though B did not participate in that (replayed) session. Thus sessions are not bound and the mutual-authentication conditions are violated.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+Justification: if the adversary learns B’s copy of skAB (KCI), they can encrypt arbitrary payloads under skAB that include A as the sender and any Text1. For example the attacker injects
+
+senc{ tagITMS1 . NA' . B . Text1' . tag }skAB
+
+to B. B decrypts with skAB, sees the expected structure and the identity A inside the plaintext, and has no way to distinguish this forged message from one actually produced by A (there is no binding to A’s private secret or any freshness check that only A can produce). Hence the attacker can impersonate A to the compromised recipient and the authenticity goals do not hold.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The protocol uses the long-term symmetric key skAB directly as the traffic/session key (no KDF), and the encrypted payloads do not authenticate the sender identity (they only include the intended recipient identity). If an active adversary ever knows skAB (e.g. key compromise) they can forge or replay ciphertexts and make different honest parties associate the same key with different peer names.
+
+Concrete trace (attacker M obtains skAB):
+
+1. A -> B (intercepted by M):
+   m1 = senc{tagITMS1 . NA . B . Text1 . tag}skAB
+   (M records m1.)
+
+2. M -> B (forward m1, claiming it came from A):
+   B decrypts m1 with skAB, sees NA, B, Text1 and accepts; B associates the key skAB with peer identity A.
+
+3. M -> A (forge a message using skAB, claiming it comes from M):
+   m2' = senc{tagITMS2 . NB' . M . Text3'}skAB
+   (M can build this because it knows skAB.)
+   A decrypts m2', sees NB', M, Text3' and accepts; A associates the key skAB with peer identity M.
+
+Result: A and B hold the same traffic key (skAB) but A thinks the peer is M while B thinks the peer is A — an unknown-key-share/identity mis-binding. Because identities are not bound into authenticated key material and the static key is reused, the protocol is not resistant to UKS under an active adversary who can obtain skAB.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+An active attacker can record and later replay the ciphertexts unchanged (they are simply encrypted under the shared key). For example, capture m1 = senc{tagITMS1.NA.B.Text1.tag}skAB and replay it to B later — B will decrypt, see NA and Text1 and accept them because the protocol provides no freshness check, timestamp, session identifier, nor a binding of NA to any B-generated value. Similarly, capture m2 = senc{tagITMS2.NB.A.Text3}skAB and replay it to A; A cannot tell NB is old (NA is not included in m2), so A will accept Text3 again. Encryption alone does not prevent replay, so the protocol is not resistant to replay.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol directly reuses the long‑term symmetric key skAB as the transport/traffic key (no session key derivation), so every honest initiator or responder session between A and B uses the same key — violating the "at most one session per traffic key" requirement.
+
+Concretely, an active adversary can record a legitimate run
+  1) A -> B : senc{tagITMS1 . NA . B . Text1 . tag}skAB  (m1)
+  2) B -> A : senc{tagITMS2 . NB . A . Text3}skAB         (m2)
+and later replay those messages to re-create sessions. For example:
+  - Replay m1 to B (impersonating A): B will decrypt and start a new responder session and send a reply (or accept the replayed m2 if replayed as well).
+  - Replay m2 to A (impersonating B): A will decrypt and accept it as a response, starting a new initiator session.
+Because the protocol never derives a per‑session traffic key (it always uses skAB) and the response m2 does not bind to the initiator nonce NA, the adversary can cause distinct honest sessions to (re)use the same traffic key and can replay the same handshake transcript to create multiple logical sessions. Thus Session Uniqueness is violated.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+m2 does not cryptographically bind to A's nonce (NA) or to the specific m1 instance. An active attacker who records a valid m2 ciphertext can replay/mix it into a different run (or swap responses between runs) so that two sessions end up with the same final transcript of ciphertexts while the internal views/state (e.g. which nonces/responses belong to which run) differ. Because the response is not tied to the initiator's nonce, transcript equality does not imply the same session view/keys — channel binding is broken.
+
+---10: Identity Hiding ---
+Result: yes
+Reasoning: (not provided)

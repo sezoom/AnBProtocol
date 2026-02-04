@@ -1,0 +1,141 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 7
+Goals violated (no)    : 3
+Success rate           : 70.0% yes / 30.0% no
+========================================
+
+Protocol SIGNED_DIFFIE_HELLMAN:
+Declarations:
+    aenc/2;
+    senc/2;
+    hash/1;
+    g/0;
+    kdf/2;
+
+Types:
+    Agent A,B;
+    Number x,y,RA,RB;
+    Function hash,kdf;
+    Mapping pk,sk;
+
+Knowledge:
+    A : A, B, pk(A), sk(A), pk(B);
+    B : A, B, pk(B), sk(B), pk(A);
+Public:
+   A,B, pk(A), pk(B), g();
+
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [step1] A -> B (x) :
+        g()^x;
+
+    [step2] B -> A (y) :
+        g()^y .
+        senc{ aenc{ hash(g()^y . g()^x) }sk(B) }kdf( (g()^x)^y , "STS" );
+
+    [step3] A -> B () :
+        senc{ aenc{ hash(g()^x . g()^y) }sk(A) }kdf( (g()^y)^x , "STS" );
+
+Goals:
+    B -> A : hash(g()^x . g()^y);
+    A -> B : hash(g()^x . g()^y);
+
+    DHkey secret between A,B;
+
+ChannelKeys:
+    K(A,B): kdf( (g()^x)^y , "STS" );
+    K(B,A): kdf( (g()^x)^y , "STS" );
+
+end
+
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both the initiator (A) and responder (B) compute the transport data key as kdf((g()^x)^y, "STS"). Since (g()^x)^y = (g()^y)^x by properties of exponentiation in Diffie–Hellman, and both sides use the same kdf input, they derive the same key. Thus, correctness holds: both honest parties use the same key if the handshake completes without message modification.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: yes
+Reasoning:
+The protocol’s traffic key is kdf((g()^x)^y, "STS"), which is derived from the Diffie-Hellman shared secret. All transport messages of type Data (here, the signed hashes) are encrypted under this key using symmetric encryption (senc). The Dolev-Yao adversary cannot compute (g()^x)^y without knowing either x or y, which are never sent in the clear and are chosen freshly by honest endpoints. The attacker does not initially know the traffic key, and all private terms (the signed hashes) are protected by encryption under this key. Thus, Transport-Secrecy holds under the stated adversary model.
+
+---3: Forward Secrecy ---
+Result: yes
+Reasoning:
+The protocol achieves Forward Secrecy because the session key is derived from the ephemeral Diffie-Hellman secret \((g^x)^y\), where \(x\) and \(y\) are fresh random values chosen for each session and never reused. Even if the adversary later learns all static private keys (\(sk(A)\), \(sk(B)\)) and any pre-shared keys, they cannot reconstruct the session key or decrypt past session traffic, since recovering \((g^x)^y\) from \(g^x\) and \(g^y\) requires solving the Diffie-Hellman problem, which is assumed to be hard. The signatures and encryptions in the protocol only authenticate the exchange and do not reveal the ephemeral secrets. Thus, past session keys remain secure even after long-term key compromise.
+
+---4: Mutual Authentication ---
+Result: yes
+Reasoning:
+The protocol satisfies mutual authentication under the Dolev–Yao model as described. Both A and B receive, over the established channel, a value (hash(g()^x . g()^y)) that is signed by the peer's long-term signing key and encrypted under a session key derived from the Diffie-Hellman exchange. Only the legitimate peer could have produced the correct signature, and only the legitimate peer could have derived the session key. Thus, if an honest party completes the handshake, the peer must have participated as claimed.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises B’s long-term signing key sk(B), they can impersonate any party A to B: the attacker can run the protocol with B, choose their own x, and generate valid signatures and encryptions as needed. B will accept the session as if it was with honest A, violating KCI resistance.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: yes
+Reasoning:
+The protocol is resistant to identity mis-binding / UKS attacks.
+
+**Justification:**  
+- The session/traffic key is derived as `kdf((g()^x)^y, "STS")`, where `x` and `y` are fresh Diffie-Hellman exponents chosen by A and B, respectively.
+- Each party authenticates the key exchange by sending a signature over the hash of both DH values, and these signatures are encrypted under the session key.
+- The signatures are created using the *signing key* of the claimed peer (i.e., B signs with `sk(B)`, A signs with `sk(A)`), and the signed data includes both DH values in a fixed order.
+- The signatures are always verified against the expected peer's public key, which is known to both parties.
+- The session key is only accepted if the peer proves knowledge of the corresponding signing key, and the DH values are bound to the session.
+
+**Why UKS/identity mis-binding is prevented:**  
+- The key is not accepted unless the peer proves possession of the correct signing key, and the signature is over the actual DH values exchanged.
+- The protocol ensures that both parties agree on the identities of their peers, as the signatures are verifiable only under the correct public keys.
+- An attacker cannot cause two honest parties to accept the same session key but associate it with different peer identities, because the signatures and key derivation are tightly bound to both the DH values and the peer's identity.
+
+**No attack trace exists** where two honest parties complete with the same key but disagree about the peer's identity.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol does not include any explicit nonces, timestamps, or unique session identifiers in the signed or hashed data to guarantee freshness. As a result, an attacker can record a valid message (e.g., step2 or step3) from one session and replay it in a later session with the same Diffie-Hellman values (g()^x, g()^y), causing the recipient to accept it again as valid. This violates resistance against replay, since the protocol allows the same message to be accepted more than once if the DH exponents are reused or forced to be reused by the attacker.
+
+---8: Session Uniqueness ---
+Result: yes
+Reasoning:
+The protocol is secure with respect to Session Uniqueness.
+
+**Reasoning:**
+1. **Session Parameters:**  
+   - The session parameters are the Diffie-Hellman exponents \( x \) (chosen by A) and \( y \) (chosen by B), both of which are modeled as fresh random nonces for each session.  
+   - The session key is derived from \( (g()^x)^y = (g()^y)^x \), which is unique for each pair of fresh \( x, y \).  
+   - The handshake transcript includes the exchanged values \( g()^x \), \( g()^y \), and the signed hashes over these values.
+
+2. **Traffic Key Computation:**  
+   - The traffic key is computed as \( kdf((g()^x)^y, "STS") \).  
+   - Since \( x \) and \( y \) are freshly chosen for each session, the resulting key is unique to the session unless the same \( x \) and \( y \) are reused.
+
+3. **Attack Scenarios:**  
+   - For two distinct initiator (or responder) sessions to share the same traffic key or handshake transcript, the same \( x \) and \( y \) must be reused in both sessions.  
+   - However, the protocol (and symbolic model) assumes that \( x \) and \( y \) are freshly and independently chosen for each session (i.e., not reused).  
+   - The handshake transcript is determined by \( g()^x \), \( g()^y \), and the signed hashes, all of which depend on the fresh \( x \) and \( y \).  
+   - Therefore, two distinct sessions cannot have the same traffic key or handshake transcript unless the same nonces are reused, which is excluded by the protocol's design.
+
+4. **Session Uniqueness:**  
+   - There is at most one honest initiator and one honest responder session per unique traffic key and handshake transcript, as both are determined by the unique pair \( (x, y) \).
+
+**Conclusion:**  
+Session Uniqueness holds under the protocol as specified, assuming honest parties use fresh randomness for each session. No attack is possible under the Dolev–Yao model as described.
+
+---9: Channel Binding ---
+Result: yes
+Reasoning:
+The protocol satisfies Channel Binding because the final session transcript (the sequence of exchanged messages including the signed hashes and Diffie-Hellman values) uniquely determines the session state, peer identities, and roles. Both parties derive the same session key via kdf((g()^x)^y, "STS") only if they have matching transcripts and peer identities, as the signed hashes bind the DH values to the identities. Thus, two sessions with the same transcript will have the same view and keys.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+The static identities (A, B) and their public keys (pk(A), pk(B)) are sent in the clear as part of the protocol’s public knowledge and are not encrypted or hidden in any message. An adversary observing the protocol can directly see which identities are participating, so the protocol does not satisfy Identity Hiding.

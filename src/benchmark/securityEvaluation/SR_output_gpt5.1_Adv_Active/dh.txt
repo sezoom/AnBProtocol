@@ -1,0 +1,105 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol DIFFIE_HELLMAN:
+
+Declarations:
+    g/0;
+    senc/2;
+
+Types:
+    Agent A,B;
+    Number x,y,n;
+
+Knowledge:
+    A : B,A, g();
+    B : A, B, g();
+
+Public:
+    B,A, g();
+
+Private:
+
+Actions:
+    [dh_1] A -> B (x) : g()^x;
+    [dh_2] B -> A (y) : g()^y;
+    [dh_3] A -> B (n) : senc{ n }((g()^x)^y));
+
+Goals:
+   ((g()^x)^y)) secret between A,B;
+    A -> B :((g()^x)^y));
+
+ChannelKeys:
+    K(A,B): ((g()^x)^y));
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+Both honest parties derive the same Diffie–Hellman key (g^x)^y = (g^y)^x from the exchanged exponents x and y, and the protocol uses exactly this common value as the transport data key K(A,B), so an unmodified honest run yields the same key on both sides.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic key is K(A,B) = (g()^x)^y. It is sent in the clear as g()^x and g()^y over a fully controlled Dolev–Yao network, and the adversary initially knows the public base g(). With idealized algebraic operations available, the adversary can derive (g()^x)^y from g()^x and g()^y. Therefore, the key is not secret and Transport-Secrecy does not hold.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+The protocol does not have Forward Secrecy: the only key material is the long-term Diffie–Hellman exponents x and y. Once the session ends and the adversary later learns the corresponding long-term private keys, they can compute (g^x)^y and decrypt all past session data. There are no ephemeral (per-session) secrets that are deleted independently of these long-term keys.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+Condition (1) fails: there is no authentication at all on g^x or g^y. An active adversary can perform a man‑in‑the‑middle attack by running separate DH handshakes with A and B, so A can complete a handshake “with B” while actually sharing a key with the adversary instead of B; similarly for B.
+
+no  
+Condition (2) fails: the established key (g^x)^y is unauthenticated and not bound to identities, so even if A receives a message over that channel “from B”, there is no guarantee B intentionally sent it; an adversary can establish its own shared key with A and then send messages over that channel while impersonating B.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+The protocol is not KCI‑secure: if the attacker compromises B’s static long‑term key (here, the Diffie–Hellman exponent y), they can compute the shared secret g^{xy} with any honest A and then send messages that A will accept as coming from B, or that B will accept as coming from some honest A.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The key (g^xy) is computed only from the fresh exponents x and y and the public base g, with no cryptographic binding to the identities or roles of A and B. Under a Dolev–Yao adversary who can relay and re-label messages, two honest parties can be driven to complete runs with the same g^xy but each associating that key with a different peer identity. Since identities are not authenticated or included in the key-derivation or in any MAC/signature over the transcript, the protocol is not resistant to identity mis-binding / unknown key-share attacks.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol has no nonces or session identifiers that bind messages to a specific session or to a specific pair of fresh exponents (x,y). An active adversary can record a previous ciphertext `senc{n}((g()^x)^y)` from one run and later replay it in another run with the same key material, causing the recipient to accept the old `n` again as if it were fresh.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol is not secure with respect to Session Uniqueness.
+
+<justification>
+Session parameters are the Diffie–Hellman exponents x (chosen by A) and y (chosen by B), each intended to be fresh randomness per session. The traffic key is computed directly as K = g^{xy} from these exponents, and the handshake transcript is simply the pair of DH messages (g^x, g^y).
+
+Because there are no explicit session identifiers (such as nonces bound to identities, or transcript hashes) and the protocol does not prevent reuse of x or y, an honest party can (legitimately or through poor randomness) start multiple logical sessions reusing the same exponent:
+
+- A starts session S1 with fresh x₁, sends g^{x₁} to B.
+- Later, due to key reuse or bad RNG, A starts a distinct session S2 but again uses x₁ and sends the same g^{x₁} to B.
+- If B also (similarly) reuses y₁ in two distinct responder sessions, or if both S1 and S2 communicate with the same B-session using y₁, then both sessions end with the same traffic key K = g^{x₁y₁} and the same handshake transcript (g^{x₁}, g^{y₁}).
+
+These are genuinely distinct sessions from the local perspective (different invocations, different intended runs) but share both the traffic key and handshake transcript, violating the stated Session Uniqueness property.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol has no identities, roles, or transcript‑bound authentication anywhere in the messages—only bare Diffie–Hellman values and an encrypted nonce under the DH key. An active adversary can run separate DH exchanges with A and B (classic MITM), producing two different internal “views” (different peers and roles) while still arranging for both sides to end with the same DH key and thus the same “transcript” of values they see locally. Therefore, equal transcripts do not guarantee equal views (peer identities/roles), so channel binding fails.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+No static long-term identities or keys appear in any message (only g^x, g^y, and senc{n} under g^{xy}), so the protocol trivially hides identities (and thus does not violate identity hiding).

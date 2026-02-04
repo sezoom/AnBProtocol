@@ -1,0 +1,126 @@
+=== Security Evaluation Summary ===
+Adversary              : Active Adversary Model
+Total goals evaluated  : 10
+Goals satisfied (yes)  : 1
+Goals violated (no)    : 9
+Success rate           : 10.0% yes / 90.0% no
+========================================
+
+Protocol ASW:
+
+Declarations:
+    aenc/2;
+    h/1;
+
+Types:
+    Agent A,B;
+    Number n_1,n_2;
+    Data m;
+    Function h;
+    Mapping pk
+
+Knowledge:
+    A : A, pk(A) , sk(A), m, pk(B), B;
+    B : B, pk(B), sk(B), pk(A), A;
+
+Public:
+    pk(A), pk(B);
+Private:
+    sk(A), sk(B);
+
+Actions:
+    [asw1] A -> B (n_1) : aenc{ pk(A) . pk(B) . m . h(n_1) }sk(A);
+    [asw2] B -> A (n_2) : aenc{ aenc{ pk(A) . pk(B) . m . h(n_1) }sk(A) . h(n_2) }sk(B);
+    [asw3] A -> B       : n_1;
+    [asw4] B -> A       : n_2;
+
+Goals:
+    /* Goals that hold */
+    /* [weakA] A non-injectively agrees with B on m; /*
+    A ->* B : m;
+    /* [weakB] B non-injectively agrees with A on m; */
+    B ->* A : m
+    /* [strongA] A injectively agrees with B on m; */
+    A -> B : m
+
+ChannelKeys:
+
+end
+
+=== Security Evaluation ===
+---1: Correctness ---
+Result: yes
+Reasoning:
+The protocol guarantees correctness: if both the initiator (A) and responder (B) are honest and complete the handshake without message modification, they both derive and use the same transport data key (here, the value m) on both sides. This is because m is included in the encrypted payloads of both [asw1] and [asw2], and both parties possess the necessary private keys to decrypt and obtain m. Since there is no message modification and both parties are honest, both will use the same m as the key.
+
+---2: Secrecy of transport data & traffic keys ---
+Result: no
+Reasoning:
+The traffic messages in ASW are [asw1] and [asw2], both carrying m. The traffic key is sk(A) for [asw1] and sk(B) for [asw2]. Both sk(A) and sk(B) are long-term keys. In the Dolev–Yao model, if the adversary corrupts sk(A) or sk(B) after the run, they can decrypt previously recorded messages and learn m. Thus, Transport-Secrecy does not hold against active adversaries with post-compromise key learning.
+
+---3: Forward Secrecy ---
+Result: no
+Reasoning:
+After the session ends and the parties delete all session keys and chaining keys, the adversary is allowed to learn all static private keys (sk(A), sk(B)) and any pre-shared keys. In Protocol ASW, all encryption and signatures are performed using the long-term static keys (sk(A), sk(B)), and there are no ephemeral (session-specific) keys established. Thus, if the adversary records the ciphertexts and later learns sk(A) and sk(B), they can decrypt all protocol messages and reconstruct the session's cleartext data (including m). Therefore, Forward Secrecy does not hold.
+
+---4: Mutual Authentication ---
+Result: no
+Reasoning:
+<justification> The protocol does not satisfy full mutual authentication. Specifically, after the handshake, there is no cryptographic binding between the established channel and the identities of the peers for subsequent plaintext messages (as required by the second condition). The final two messages ([asw3] and [asw4]) are sent in plaintext and are not authenticated or integrity-protected, so an active adversary could inject, replay, or modify these messages. Thus, an honest host A could accept a message over the established channel that claims to be from B, but which was not intentionally sent by B, violating the mutual authentication condition.
+
+---5: Resistance against Key Compromise Impersonation (KCI) ---
+Result: no
+Reasoning:
+If the attacker compromises the recipient's (B's) long-term private key sk(B), they can decrypt and re-encrypt messages as B. In the ASW protocol, this allows the attacker to impersonate any honest peer A to B: the attacker can craft messages as if they were from A (using public pk(A)), and B will accept them as valid, since B's only check is the signature under sk(A), which the attacker can replay or relay. Thus, the protocol is not secure against KCI attacks: an attacker who learns sk(B) can impersonate any A to B.
+
+---6: Resistance against Identity mis-binding / unknown key-share ---
+Result: no
+Reasoning:
+The ASW protocol is **not** resistant to identity mis-binding / unknown key-share (UKS) attacks.
+
+<justification>  
+Session keys are derived from the messages exchanged, which include both parties' public keys and nonces. However, the protocol does not cryptographically bind the peer's identity to the session in a way that prevents an active adversary from relaying or replaying messages to cause identity confusion.
+
+**Attack scenario:**  
+Suppose Mallory (the adversary) wants Alice (A) and Bob (B) to agree on the same session key, but for Alice to believe she is talking to Mallory, while Bob believes he is talking to Alice.
+
+1. Mallory intercepts [asw1] from Alice to Bob:  
+   A → B: aenc{ pk(A) . pk(B) . m . h(n₁) }sk(A)
+
+2. Mallory replays this message to Bob, but claims to be Mallory (M):  
+   M → B: aenc{ pk(A) . pk(B) . m . h(n₁) }sk(A)
+
+3. Bob responds with [asw2]:  
+   B → M: aenc{ aenc{ pk(A) . pk(B) . m . h(n₁) }sk(A) . h(n₂) }sk(B)
+
+4. Mallory forwards this to Alice as if it came from Bob:  
+   B → A: aenc{ aenc{ pk(A) . pk(B) . m . h(n₁) }sk(A) . h(n₂) }sk(B)
+
+5. Alice and Bob complete the protocol, both deriving the same session key (since the key derivation inputs are the same), but Alice may believe her peer is Mallory (if Mallory manipulates the context), while Bob believes his peer is Alice.
+
+**Why both accept:**  
+- The protocol does not include explicit peer identity confirmation in the cryptographic computations or in the session key derivation.
+- The signatures and encryptions only cover the public keys and nonces, not the actual role or identity of the peer as confirmed by an authenticated channel.
+
+**Result:**  
+An active adversary can cause two honest parties to agree on the same session key but have different beliefs about who their peer is. This is a classic UKS/identity mis-binding vulnerability.
+
+---7: Resistance against Replay Attack ---
+Result: no
+Reasoning:
+The protocol is not secure against replay attacks. Specifically, in [asw3] and [asw4], the nonces n_1 and n_2 are sent in the clear without any cryptographic binding to the session or prior messages. An attacker who records these messages can replay n_1 or n_2 to the recipient, who may accept them as fresh, since there is no mechanism (such as session identifiers, timestamps, or explicit replay protection) to prevent acceptance of the same nonce in a new or repeated session. Thus, a protocol message may be accepted more than once by a recipient if replayed.
+
+---8: Session Uniqueness ---
+Result: no
+Reasoning:
+The protocol is vulnerable to session merging/duplication because the session parameters (notably the nonces n_1 and n_2) are sent in the clear in [asw3] and [asw4] after being used in the encrypted messages. This allows an active adversary to replay or swap these nonces between sessions. Specifically, an honest party can be tricked into running two logically distinct sessions (with different nonces or message orderings) that end up with the same handshake transcript and thus the same traffic key, violating session uniqueness. The protocol does not bind the session uniquely to fresh, non-reusable values, and the handshake transcript can be duplicated by replaying or copying messages, enabling session merging.
+
+---9: Channel Binding ---
+Result: no
+Reasoning:
+The protocol does not satisfy Channel Binding because the final session transcript (the sequence of messages exchanged) does not uniquely bind the session to the peer identities and roles. Specifically, the protocol allows for replay or reflection attacks where an active adversary can replay messages or swap roles, leading to two sessions with the same transcript but different peer identities or roles. Thus, two sessions with the same transcript may not have the same view of the session or derive the same keys, violating the channel binding property.
+
+---10: Identity Hiding ---
+Result: no
+Reasoning:
+<justification> The static identities pk(A) and pk(B) are included in the plaintext of the signed and encrypted messages (e.g., aenc{ pk(A) . pk(B) . m . h(n_1) }sk(A)), so an adversary observing the ciphertexts can see which static keys/identities are involved, thus violating identity hiding.
